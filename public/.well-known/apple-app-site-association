@@ -1,0 +1,10 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": ["ARMKV2N3T8.app.charlon.morpion"],
+        "components": [{ "/": "/d/*", "comment": "a friend's challenge link opens the app" }]
+      }
+    ]
+  }
+}

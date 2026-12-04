@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.charlon.morpion",
+      "sha256_cert_fingerprints": [
+        "B9:39:DA:6B:0D:06:85:AA:44:26:1E:86:18:CD:50:D6:2F:47:6C:08:63:0E:0C:79:0C:32:63:1B:4E:7E:5E:55"
+      ]
+    }
+  }
+]

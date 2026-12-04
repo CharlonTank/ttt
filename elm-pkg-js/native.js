@@ -70,6 +70,28 @@ exports.init = async function (app) {
     send({ kind: 'copied' });
   }
 
+  // A challenge link (https://morpion.lamdera.app/d/CODE) opened the app: load that page, the game reads the code.
+  // getLaunchUrl keeps answering the same link for the whole launch, hence the sessionStorage guard.
+  function openLink(url) {
+    try {
+      const u = new URL(url);
+      if (u.host === location.host && /^\/d\/[A-Za-z0-9]{4,12}$/.test(u.pathname)) location.assign(u.pathname);
+    } catch (e) {}
+  }
+  if (isNative) {
+    cap.addListener('App', 'appUrlOpen', (e) => openLink(e && e.url));
+    cap
+      .nativePromise('App', 'getLaunchUrl')
+      .then((r) => {
+        const url = r && r.url;
+        if (url && sessionStorage.getItem('launchUrl') !== url) {
+          sessionStorage.setItem('launchUrl', url);
+          openLink(url);
+        }
+      })
+      .catch(() => {});
+  }
+
   app.ports.nativeOut_.subscribe(async (msg) => {
     if (msg.kind === 'share') {
       share(msg);
