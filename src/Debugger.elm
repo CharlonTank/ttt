@@ -11,6 +11,7 @@ import Json.Decode as D
 import LocalStorage exposing (LocalStorage)
 import Theme exposing (..)
 import Tutorial.Types exposing (TutorialStep(..))
+import Rating
 import Types exposing (..)
 
 
@@ -79,8 +80,7 @@ view { c } model =
                 , text <| "language: " ++ (model.localStorage.language |> languageToString) ++ "\n"
                 , text <| "userPreference: " ++ userPreferenceToString model.localStorage.userPreference model.localStorage.systemMode ++ "\n"
                 , text <| "route: " ++ routeToString model.route ++ "\n"
-                , text <| "login: " ++ loginStateToString model.login ++ "\n"
-                , text <| "self: " ++ (model.self |> Maybe.map playerToString |> Maybe.withDefault "No self found") ++ "\n"
+                , text <| "me: " ++ (model.me |> Maybe.map (\me -> me.name ++ " " ++ Rating.label me.rating) |> Maybe.withDefault "No profile yet") ++ "\n"
                 , text <| "selectedDifficulty: " ++ difficultyToString model.selectedDifficulty ++ "\n"
                 , text <| "tutorialState: " ++ tutorialStateToString model.tutorialState ++ "\n"
                 , text <| "inMatchmaking: " ++ boolToString model.inMatchmaking ++ "\n"
@@ -122,8 +122,11 @@ routeToString route =
         AdminRoute ->
             "AdminRoute"
 
-        LoginRoute ->
-            "LoginRoute"
+        AccountRoute ->
+            "AccountRoute"
+
+        LeaderboardRoute ->
+            "LeaderboardRoute"
 
 
 gameModeToString : GameMode -> String
@@ -137,45 +140,6 @@ gameModeToString mode =
 
         OnlineGameMode ->
             "OnlineGameMode"
-
-
-loginStateToString : LoginState -> String
-loginStateToString state =
-    case state of
-        NotLoggedIn ->
-            "NotLoggedIn"
-
-        WaitingForAnswer ->
-            "WaitingForAnswer"
-
-        LoginError error ->
-            "LoginError " ++ loginErrorToString error
-
-        Registered ->
-            "Registered"
-
-
-playerToString : Player -> String
-playerToString player =
-    case player of
-        Authenticated publicUser ->
-            "Authenticated { id = " ++ Id.display4CharsFromId publicUser.id ++ ", name = " ++ publicUser.name ++ ", elo = " ++ String.fromInt publicUser.elo ++ " }"
-
-        Anonymous sessionId elo ->
-            "Anonymous { sessionId = " ++ Effect.Lamdera.sessionIdToString sessionId ++ ", elo = " ++ String.fromInt elo ++ " }"
-
-
-loginErrorToString : LoginErrorWrapper -> String
-loginErrorToString error =
-    case error of
-        WrongPasswordError ->
-            "WrongPasswordError"
-
-        PasswordTooShortError ->
-            "PasswordTooShortError"
-
-        InvalidEmailError ->
-            "InvalidEmailError"
 
 
 difficultyToString : Maybe BotDifficulty -> String

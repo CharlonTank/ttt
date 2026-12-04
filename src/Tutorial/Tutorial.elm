@@ -12,8 +12,8 @@ import Tutorial.Types exposing (TutorialStep(..))
 import Types exposing (..)
 
 
-getTutorialBoard : Player -> TutorialStep -> FrontendOfflineGame
-getTutorialBoard player step =
+getTutorialBoard : TutorialStep -> FrontendOfflineGame
+getTutorialBoard step =
     case step of
         TutorialStep1 ->
             let
@@ -29,7 +29,6 @@ getTutorialBoard player step =
                         (List.repeat 9 emptySmallBoard)
             in
             { boards = boards
-            , self = player
             , selfSide = X
             , currentPlayer = X
             , activeBoard = Just 4
@@ -72,7 +71,6 @@ getTutorialBoard player step =
             in
             { boards = boards
             , currentPlayer = X
-            , self = player
             , selfSide = X
             , activeBoard = Just 2
             , winner = Nothing
@@ -149,7 +147,6 @@ getTutorialBoard player step =
                         (List.repeat 9 emptySmallBoard)
             in
             { boards = boards
-            , self = player
             , selfSide = X
             , currentPlayer = X
             , activeBoard = Just 4
@@ -227,7 +224,6 @@ getTutorialBoard player step =
                         (List.repeat 9 emptySmallBoard)
             in
             { boards = boards
-            , self = player
             , selfSide = O
             , currentPlayer = O
             , activeBoard = Nothing
@@ -359,7 +355,6 @@ getTutorialBoard player step =
                         (List.repeat 9 emptySmallBoard)
             in
             { boards = boards
-            , self = player
             , selfSide = X
             , currentPlayer = X
             , activeBoard = Just 8 -- Force play in bottom-right board
@@ -491,7 +486,6 @@ getTutorialBoard player step =
                         (List.repeat 9 emptySmallBoard)
             in
             { boards = boards
-            , self = player
             , selfSide = X
             , currentPlayer = X
             , activeBoard = Nothing

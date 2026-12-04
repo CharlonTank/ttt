@@ -51,18 +51,53 @@ type alias Translation =
     , playerO : String
     , playingTutorial : String
     , loginTitle : String
-    , emailLabel : String
-    , emailPlaceholder : String
     , passwordLabel : String
-    , passwordPlaceholder : String
-    , loginOrSignUpButton : String
-    , loggingIn : String
     , logoutButton : String
-    , loggedInAs : String
-    , wrongPassword : String
-    , passwordTooShort : String
-    , invalidEmail : String
-    , eloRating : String
+    , leaderboardTitle : String
+    , opponentAway : String
+    , gameOver : String
+    , opponentResigned : String
+    , opponentTimedOut : String
+    , youTimedOut : String
+    , promoted : String
+    , playAgain : String
+    , tierUnranked : String
+    , tierBronze : String
+    , tierSilver : String
+    , tierGold : String
+    , tierPlatinum : String
+    , tierDiamond : String
+    , tierMaster : String
+    , errorNameTaken : String
+    , errorBadName : String
+    , errorBadPassword : String
+    , errorWrongCredentials : String
+    , errorLocked : String
+    , errorBusy : String
+    , errorAlreadySignedIn : String
+    , errorNotSignedIn : String
+    , accountTitle : String
+    , pseudoLabel : String
+    , pseudoOrEmailLabel : String
+    , save : String
+    , changePseudo : String
+    , deleteAccountWarning : String
+    , deleteAccount : String
+    , signedInNote : String
+    , guestNote : String
+    , createAccount : String
+    , showPassword : String
+    , hidePassword : String
+    , createAccountHint : String
+    , loginHint : String
+    , at : String
+    , provisionalNote : String
+    , gamesPlayed : String
+    , winsShort : String
+    , drawsShort : String
+    , lossesShort : String
+    , inLeaderboard : String
+    , leaderboardHowTo : String
     }
 
 
@@ -118,19 +153,54 @@ translations lang =
             , tutorialTitle = "Mode : Tutoriel"
             , playerX = "Joueur X"
             , playerO = "Joueur O"
-            , loginTitle = "Créer un compte / Se connecter"
-            , emailLabel = "Email"
-            , emailPlaceholder = "Entrez votre email"
+            , loginTitle = "Se connecter"
             , passwordLabel = "Mot de passe"
-            , passwordPlaceholder = "Entrez votre mot de passe"
-            , loginOrSignUpButton = "Se connecter / S'inscrire"
-            , loggingIn = "Connexion en cours..."
             , logoutButton = "Se déconnecter"
-            , loggedInAs = "Connecté en tant que "
-            , wrongPassword = "Mot de passe incorrect"
-            , passwordTooShort = "Le mot de passe doit contenir au moins 6 caractères"
-            , invalidEmail = "Adresse email invalide"
-            , eloRating = "Classement Elo : "
+            , leaderboardTitle = "Classement"
+            , opponentAway = "(reconnexion…)"
+            , gameOver = "Partie terminée"
+            , opponentResigned = "Ton adversaire a abandonné"
+            , opponentTimedOut = "Ton adversaire n'a pas joué à temps"
+            , youTimedOut = "Temps écoulé deux fois de suite"
+            , promoted = "Promu"
+            , playAgain = "Rejouer"
+            , tierUnranked = "Non classé"
+            , tierBronze = "Bronze"
+            , tierSilver = "Argent"
+            , tierGold = "Or"
+            , tierPlatinum = "Platine"
+            , tierDiamond = "Diamant"
+            , tierMaster = "Maître"
+            , errorNameTaken = "Ce pseudo est déjà pris"
+            , errorBadName = "Pseudo de 3 à 16 caractères : lettres, chiffres, espace, . - _"
+            , errorBadPassword = "Mot de passe de 6 caractères minimum"
+            , errorWrongCredentials = "Pseudo ou mot de passe incorrect"
+            , errorLocked = "Trop d'essais, réessaie dans une minute"
+            , errorBusy = "Termine d'abord ta partie ou ta recherche"
+            , errorAlreadySignedIn = "Tu es déjà connecté"
+            , errorNotSignedIn = "Tu n'es pas connecté"
+            , accountTitle = "Mon profil"
+            , pseudoLabel = "Pseudo"
+            , pseudoOrEmailLabel = "Pseudo (ou e-mail d'un ancien compte)"
+            , save = "Enregistrer"
+            , changePseudo = "Changer de pseudo"
+            , deleteAccountWarning = "Ton compte, ton classement et ton historique seront effacés pour de bon."
+            , deleteAccount = "Supprimer mon compte"
+            , signedInNote = "Ton classement te suit sur tous tes appareils."
+            , guestNote = "Tu joues en invité sur cet appareil. Crée un compte pour garder ton classement partout."
+            , createAccount = "Créer un compte"
+            , showPassword = "Afficher"
+            , hidePassword = "Masquer"
+            , createAccountHint = "Ton profil invité, classement compris, devient ton compte."
+            , loginHint = "La progression de l'invité sur cet appareil sera remplacée par celle du compte."
+            , at = "à"
+            , provisionalNote = "Le « ? » part après une dizaine de parties"
+            , gamesPlayed = "parties"
+            , winsShort = "V"
+            , drawsShort = "N"
+            , lossesShort = "D"
+            , inLeaderboard = "au classement"
+            , leaderboardHowTo = "Joue 5 parties en ligne pour entrer au classement"
             }
 
         EN ->
@@ -182,19 +252,54 @@ translations lang =
             , tutorialTitle = "Mode: Tutorial"
             , playerX = "Player X"
             , playerO = "Player O"
-            , loginTitle = "Create Account / Login"
-            , emailLabel = "Email"
-            , emailPlaceholder = "Enter your email"
+            , loginTitle = "Log in"
             , passwordLabel = "Password"
-            , passwordPlaceholder = "Enter your password"
-            , loginOrSignUpButton = "Login / Sign Up"
-            , loggingIn = "Logging in..."
             , logoutButton = "Log out"
-            , loggedInAs = "Logged in as "
-            , wrongPassword = "Wrong password"
-            , passwordTooShort = "Password must be at least 6 characters long"
-            , invalidEmail = "Invalid email address"
-            , eloRating = "Elo rating: "
+            , leaderboardTitle = "Leaderboard"
+            , opponentAway = "(reconnecting…)"
+            , gameOver = "Game over"
+            , opponentResigned = "Your opponent resigned"
+            , opponentTimedOut = "Your opponent ran out of time"
+            , youTimedOut = "Out of time twice in a row"
+            , promoted = "Promoted"
+            , playAgain = "Play again"
+            , tierUnranked = "Unranked"
+            , tierBronze = "Bronze"
+            , tierSilver = "Silver"
+            , tierGold = "Gold"
+            , tierPlatinum = "Platinum"
+            , tierDiamond = "Diamond"
+            , tierMaster = "Master"
+            , errorNameTaken = "This name is already taken"
+            , errorBadName = "3 to 16 characters: letters, digits, space, . - _"
+            , errorBadPassword = "Password needs at least 6 characters"
+            , errorWrongCredentials = "Wrong name or password"
+            , errorLocked = "Too many tries, try again in a minute"
+            , errorBusy = "Finish your game or search first"
+            , errorAlreadySignedIn = "You are already signed in"
+            , errorNotSignedIn = "You are not signed in"
+            , accountTitle = "My profile"
+            , pseudoLabel = "Name"
+            , pseudoOrEmailLabel = "Name (or e-mail of an old account)"
+            , save = "Save"
+            , changePseudo = "Change name"
+            , deleteAccountWarning = "Your account, rating and history will be erased for good."
+            , deleteAccount = "Delete my account"
+            , signedInNote = "Your rating follows you on all your devices."
+            , guestNote = "You play as a guest on this device. Create an account to keep your rating everywhere."
+            , createAccount = "Create account"
+            , showPassword = "Show"
+            , hidePassword = "Hide"
+            , createAccountHint = "Your guest profile, rating included, becomes your account."
+            , loginHint = "This device's guest progress will be replaced by the account's."
+            , at = "at"
+            , provisionalNote = "The “?” goes away after about ten games"
+            , gamesPlayed = "games"
+            , winsShort = "W"
+            , drawsShort = "D"
+            , lossesShort = "L"
+            , inLeaderboard = "on the leaderboard"
+            , leaderboardHowTo = "Play 5 online games to enter the leaderboard"
             }
 
 

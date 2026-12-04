@@ -9,6 +9,7 @@ import Id exposing (GameId(..), Id(..), UserId)
 import Lamdera.Json as Json
 import LocalStorage exposing (LocalStorage)
 import Random
+import Rating exposing (Rating)
 import SeqDict as Dict exposing (SeqDict)
 import Theme exposing (..)
 import Tutorial.Types exposing (TutorialStep)
@@ -55,7 +56,8 @@ type Route
     | GameRoute GameMode
     | AdminRoute
     | TutorialRoute
-    | LoginRoute
+    | AccountRoute
+    | LeaderboardRoute
 
 
 type GameResult
@@ -64,17 +66,40 @@ type GameResult
     | Draw
 
 
-type LoginErrorWrapper
-    = WrongPasswordError
-    | PasswordTooShortError
-    | InvalidEmailError
+type AccountMode
+    = CreateAccountMode
+    | LoginMode
 
 
-type LoginState
-    = NotLoggedIn
-    | WaitingForAnswer
-    | LoginError LoginErrorWrapper
-    | Registered
+type AccountOp
+    = OpRegister
+    | OpLogin
+    | OpLogout
+    | OpDelete
+    | OpRename
+
+
+type AccountError
+    = NameTaken
+    | BadName
+    | BadPassword
+    | WrongCredentials
+    | Locked
+    | Busy
+    | AlreadySignedIn
+    | NotSignedIn
+
+
+type alias AccountForm =
+    { mode : AccountMode
+    , name : String
+    , password : String
+    , passwordVisible : Bool
+    , waiting : Bool
+    , error : Maybe AccountError
+    , confirmDelete : Bool
+    , renaming : Maybe String
+    }
 
 
 type alias FrontendModel =
@@ -82,8 +107,10 @@ type alias FrontendModel =
     , route : Route
     , localStorage : LocalStorage
     , seed : Maybe Random.Seed
-    , login : LoginState
-    , self : Maybe Player
+    , me : Maybe MyProfile
+    , accountForm : AccountForm
+    , leaderboard : Maybe Leaderboard
+    , now : Effect.Time.Posix
     , rulesModalVisible : Bool
     , frClickCount : Int
     , debuggerVisible : Bool
@@ -100,9 +127,6 @@ type alias FrontendModel =
     , isLoading : Bool
     , backendModel : Maybe BackendModel
     , frontendGame : Maybe FrontendGame
-    , isPasswordVisible : Bool
-    , loginEmail : String
-    , loginPassword : String
     }
 
 
@@ -112,17 +136,131 @@ type alias UserConfig =
     }
 
 
-type alias OnlineGameBackend =
-    { id : Id GameId
-    , playerX : Player
-    , playerO : Player
-    , boards : List SmallBoard
+{-| What the board engine (GameLogic.makeMove, Bot) needs. -}
+type alias BoardState state =
+    { state
+        | boards : List SmallBoard
+        , currentPlayer : PlayerSide
+        , winner : Maybe PlayerSide
+        , gameResult : Maybe GameResult
+        , activeBoard : Maybe Int
+        , lastMove : Maybe Move
+    }
+
+
+type alias Play =
+    { boards : List SmallBoard
     , currentPlayer : PlayerSide
-    , activeBoard : Maybe Int
     , winner : Maybe PlayerSide
+    , gameResult : Maybe GameResult
+    , activeBoard : Maybe Int
     , lastMove : Maybe Move
+    }
+
+
+{-| Who sits at a seat: a guest (this device only), an account (any device
+signed in to it), or one of the bots that fill the ladder.
+-}
+type PlayerKey
+    = GuestKey SessionId
+    | AccountKey String
+    | BotKey String
+
+
+type alias Seat =
+    { player : PlayerKey
+    , name : String
+    , ratingBefore : Rating
+    , missedInARow : Int
+    }
+
+
+type EndReason
+    = ByBoard
+    | ByForfeit
+    | ByTimeout
+
+
+type alias BackendEnding =
+    { winner : Maybe PlayerSide
+    , reason : EndReason
+    , xAfter : Rating
+    , oAfter : Rating
+    , at : Effect.Time.Posix
+    }
+
+
+type alias ServerGame =
+    { id : Id GameId
+    , x : Seat
+    , o : Seat
+    , play : Play
     , moveHistory : List Move
-    , currentMoveIndex : Int
+    , startedAt : Effect.Time.Posix
+    , turnDeadline : Effect.Time.Posix
+    , ending : Maybe BackendEnding
+    }
+
+
+type alias PlayerProfile =
+    { name : String
+    , rating : Rating
+    , games : Int
+    , wins : Int
+    , draws : Int
+    , losses : Int
+    , lastSeen : Effect.Time.Posix
+    }
+
+
+type alias PasswordHash =
+    { salt : String
+    , hash : String
+    }
+
+
+type StoredPassword
+    = Salted PasswordHash
+      -- Accounts made before v37 (e-mail + unsalted SHA-256); upgraded at the next login
+    | LegacySha256 String
+
+
+type alias Account =
+    { profile : PlayerProfile
+    , password : StoredPassword
+    , legacyEmail : Maybe String
+    , sessions : List SessionId
+    }
+
+
+type alias LoginFailure =
+    { count : Int
+    , lockedUntil : Effect.Time.Posix
+    }
+
+
+{-| How a bot plays: how far it looks ahead, how often it plays a random legal
+move instead, and how long it "thinks".
+-}
+type alias BotPersona =
+    { depth : Int
+    , slip : Float
+    , paceMinMs : Int
+    , paceMaxMs : Int
+    }
+
+
+type alias Bot =
+    { profile : PlayerProfile
+    , persona : BotPersona
+    }
+
+
+type alias QueueEntry =
+    { player : PlayerKey
+    , session : SessionId
+    , since : Effect.Time.Posix
+    , botAt : Effect.Time.Posix
     }
 
 
@@ -140,7 +278,6 @@ type alias FrontendGameState state =
     { state
         | boards : List SmallBoard
         , currentPlayer : PlayerSide
-        , self : Player
         , selfSide : PlayerSide
         , winner : Maybe PlayerSide
         , gameResult : Maybe GameResult
@@ -153,10 +290,10 @@ type alias FrontendGameState state =
 
 type alias FrontendOnlineGame =
     { id : Id GameId
-    , opponent : Player
+    , me : SeatView
+    , opponent : SeatView
     , boards : List SmallBoard
     , currentPlayer : PlayerSide
-    , self : Player
     , selfSide : PlayerSide
     , activeBoard : Maybe Int
     , lastMove : Maybe Move
@@ -164,6 +301,24 @@ type alias FrontendOnlineGame =
     , currentMoveIndex : Int
     , winner : Maybe PlayerSide
     , gameResult : Maybe GameResult
+    , turnDeadline : Effect.Time.Posix
+    , serverNow : Effect.Time.Posix
+    , opponentAway : Bool
+    , ending : Maybe GameEnding
+    }
+
+
+type alias SeatView =
+    { name : String
+    , rating : Rating
+    }
+
+
+type alias GameEnding =
+    { result : GameResult
+    , reason : EndReason
+    , ratingBefore : Rating
+    , ratingAfter : Rating
     }
 
 
@@ -171,7 +326,6 @@ type alias FrontendOfflineGame =
     { opponent : OfflineOpponent
     , boards : List SmallBoard
     , currentPlayer : PlayerSide
-    , self : Player
     , selfSide : PlayerSide
     , activeBoard : Maybe Int
     , lastMove : Maybe Move
@@ -183,45 +337,45 @@ type alias FrontendOfflineGame =
     }
 
 
-type alias User =
-    { id : Id UserId
-    , email : Email
+type alias MyProfile =
+    { name : String
+    , rating : Rating
+    , games : Int
+    , wins : Int
+    , draws : Int
+    , losses : Int
+    , signedIn : Bool
+    , rank : Maybe Int
+    }
+
+
+type alias LeaderboardRow =
+    { rank : Int
     , name : String
-    , encryptedPassword : String
-    , elo : Elo
+    , rating : Rating
+    , games : Int
+    , isMe : Bool
     }
 
 
-type alias PublicUser =
-    { id : Id UserId
-    , name : String
-    , elo : Elo
+type alias Leaderboard =
+    { top : List LeaderboardRow
+    , me : Maybe LeaderboardRow
     }
-
-
-type alias Session =
-    { userId : Maybe (Id UserId)
-    , email : Maybe Email
-    , clientIds : List ClientId
-    }
-
-
-type alias Elo =
-    Int
-
-
-type Player
-    = Authenticated PublicUser
-    | Anonymous SessionId Elo
 
 
 type alias BackendModel =
-    { matchmakingQueue : List Player
-    , activeGames : SeqDict (Id GameId) OnlineGameBackend
-    , finishedGames : SeqDict (Id GameId) OnlineGameBackend
+    { now : Effect.Time.Posix
     , seed : Random.Seed
-    , sessions : SeqDict SessionId Session
-    , users : SeqDict Email User
+    , guests : SeqDict SessionId PlayerProfile
+    , accounts : SeqDict String Account
+    , signedIn : SeqDict SessionId String
+    , loginFailures : SeqDict String LoginFailure
+    , bots : SeqDict String Bot
+    , queue : List QueueEntry
+    , games : SeqDict (Id GameId) ServerGame
+    , finishedGames : SeqDict (Id GameId) ServerGame
+    , connections : SeqDict SessionId (List ClientId)
     }
 
 
@@ -269,15 +423,23 @@ type FrontendMsg
     | NextTutorialStep
     | CompleteTutorial
     | LeaveMatchmaking
-    | NavigateToLogin
+    | NavigateToAccount
+    | NavigateToLeaderboard
     | LoadingComplete
     | KeyLeft
     | KeyRight
     | TogglePasswordVisibility
-    | LoginOrSignUpClicked
-    | UpdateLoginEmail String
-    | UpdateLoginPassword String
+    | SetAccountMode AccountMode
+    | AccountSubmitted
+    | UpdateAccountName String
+    | UpdateAccountPassword String
     | LogOut
+    | AskDeleteAccount Bool
+    | DeleteAccountSubmitted
+    | StartRename
+    | UpdateRename String
+    | RenameSubmitted
+    | CancelRename
 
 
 type FirstPlayer
@@ -298,33 +460,36 @@ localStorageToString localStorage =
 
 type ToBackend
     = NoOpToBackend
+    | HelloToBackend
     | RequestBackendModelToBackend
     | JoinMatchmakingToBackend
     | LeaveMatchmakingToBackend
-    | MakeMoveToBackend Move
+    | MakeMoveToBackend (Id GameId) Move
     | AbandonGameToBackend (Id GameId)
-    | LoginOrSignUpToBackend String String
-    | LogOutToBackend
+    | RegisterToBackend String String
+    | LoginToBackend String String
+    | LogoutToBackend
+    | DeleteAccountToBackend String
+    | RenameToBackend String
+    | RequestLeaderboardToBackend
 
 
 type BackendMsg
     = NoOpBackendMsg
     | ClientConnected SessionId ClientId
     | ClientDisconnected SessionId ClientId
+    | BackendTick Effect.Time.Posix
+    | BotMoveDue (Id GameId) Int
 
 
 type ToFrontend
     = NoOpToFrontend
-    | OpponentLeftToFrontend FrontendOnlineGame
     | BackendModelReceivedToFrontend BackendModel
-    | SendGameToFrontend FrontendOnlineGame
-    | SendFinishedGameToFrontend FrontendOnlineGame
-    | JoinMatchmakingToFrontend
-    | LeftMatchmakingToFrontend
-    | SendUserToFrontend Player
-    | SignUpDone PublicUser
-    | SignInDone PublicUser
-    | WrongPassword LoginErrorWrapper
+    | ProfileToFrontend MyProfile
+    | MatchmakingToFrontend Bool
+    | GameToFrontend FrontendOnlineGame
+    | AccountResultToFrontend AccountOp (Maybe AccountError)
+    | LeaderboardToFrontend Leaderboard
 
 
 

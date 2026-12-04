@@ -12,7 +12,7 @@ module GameLogic exposing
     )
 
 import List.Extra as List
-import Types exposing (CellState(..), FrontendGameState, FrontendOnlineGame, GameResult(..), Move, OnlineGameBackend, PlayerSide(..), SmallBoard)
+import Types exposing (BoardState, CellState(..), GameResult(..), Move, PlayerSide(..), SmallBoard)
 
 
 emptySmallBoard : SmallBoard
@@ -32,24 +32,28 @@ isSmallBoardActive activeBoardIndex boardIndex board =
             index == boardIndex
 
 
-isValidMove : OnlineGameBackend -> Int -> Int -> Bool
+{-| A legal move: the game is still on, the move is in the board the last move
+sent you to (or any open board when that one is decided or full), and the cell
+is empty.
+-}
+isValidMove : BoardState a -> Int -> Int -> Bool
 isValidMove game boardIndex cellIndex =
-    case game.winner of
-        Just _ ->
-            False
+    if game.winner /= Nothing || isBigBoardComplete game.boards then
+        False
 
-        Nothing ->
-            let
-                targetBoard =
-                    List.getAt boardIndex game.boards |> Maybe.withDefault emptySmallBoard
+    else
+        case List.getAt boardIndex game.boards of
+            Just targetBoard ->
+                isSmallBoardActive game.activeBoard boardIndex targetBoard
+                    && targetBoard.winner
+                    == Nothing
+                    && (List.getAt cellIndex targetBoard.cells == Just Empty)
 
-                targetCell =
-                    List.getAt cellIndex targetBoard.cells |> Maybe.withDefault Empty
-            in
-            targetBoard.winner == Nothing && targetCell == Empty
+            Nothing ->
+                False
 
 
-makeMove : FrontendGameState a -> Move -> PlayerSide -> FrontendGameState a
+makeMove : BoardState a -> Move -> PlayerSide -> BoardState a
 makeMove game move currentPlayer =
     if game.winner /= Nothing || game.gameResult == Just Draw then
         game
@@ -182,7 +186,7 @@ checkBigBoardWinner boards =
         |> List.head
 
 
-getAllAvailableMoves : OnlineGameBackend -> List ( Int, Int )
+getAllAvailableMoves : BoardState a -> List ( Int, Int )
 getAllAvailableMoves game =
     let
         validBoardIndexes =

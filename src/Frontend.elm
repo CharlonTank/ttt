@@ -17,8 +17,6 @@ import Effect.Process
 import Effect.Subscription as Subscription exposing (Subscription)
 import Effect.Task
 import Effect.Time
-import Elo
-import Email
 import GameLogic
     exposing
         ( checkBigBoardWinner
@@ -49,6 +47,7 @@ import Palette.Typography as T
 import Palette.Utils as Utils
 import Random
 import Random.Extra
+import Rating exposing (Rating)
 import String
 import SvgIcons
 import Theme exposing (..)
@@ -85,8 +84,10 @@ init url key =
             , route = route
             , localStorage = LocalStorage.default
             , seed = Nothing
-            , login = WaitingForAnswer
-            , self = Nothing
+            , me = Nothing
+            , accountForm = emptyAccountForm
+            , leaderboard = Nothing
+            , now = Effect.Time.millisToPosix 0
             , rulesModalVisible = False
             , frClickCount = 0
             , debuggerVisible = False
@@ -103,34 +104,43 @@ init url key =
             , isLoading = True
             , backendModel = Nothing
             , frontendGame = Nothing
-            , isPasswordVisible = False
-            , loginEmail = ""
-            , loginPassword = ""
             }
 
         route =
-            case url.path of
-                "/admin" ->
-                    AdminRoute
-
-                "/" ->
-                    HomeRoute
-
-                _ ->
-                    HomeRoute
+            routeFromUrl url
     in
     ( initModel
     , Command.batch
         [ LocalStorage.getLocalStorage
         , startLoadingAnimation
+        , Effect.Lamdera.sendToBackend HelloToBackend
         , if route == AdminRoute then
             Effect.Lamdera.sendToBackend RequestBackendModelToBackend
+
+          else if route == LeaderboardRoute then
+            Effect.Lamdera.sendToBackend RequestLeaderboardToBackend
 
           else
             Command.none
         , Effect.Task.perform GotTime Effect.Time.now
         ]
     )
+
+
+routeFromUrl : Url.Url -> Route
+routeFromUrl url =
+    case url.path of
+        "/admin" ->
+            AdminRoute
+
+        "/account" ->
+            AccountRoute
+
+        "/leaderboard" ->
+            LeaderboardRoute
+
+        _ ->
+            HomeRoute
 
 
 startLoadingAnimation : Command FrontendOnly ToBackend FrontendMsg
@@ -157,23 +167,24 @@ update msg ({ localStorage } as model) =
         UrlChanged url ->
             let
                 newRoute =
-                    case url.path of
-                        "/admin" ->
-                            AdminRoute
-
-                        "/" ->
-                            HomeRoute
-
-                        _ ->
-                            HomeRoute
+                    routeFromUrl url
             in
-            ( { model | route = newRoute }
-            , if newRoute == AdminRoute then
-                Effect.Lamdera.sendToBackend RequestBackendModelToBackend
+            case ( newRoute, model.route ) of
+                ( HomeRoute, GameRoute _ ) ->
+                    -- A game lives at "/" too: the URL only changes for the pages around it
+                    ( model, Command.none )
 
-              else
-                Command.none
-            )
+                _ ->
+                    ( { model | route = newRoute }
+                    , if newRoute == AdminRoute then
+                        Effect.Lamdera.sendToBackend RequestBackendModelToBackend
+
+                      else if newRoute == LeaderboardRoute then
+                        Effect.Lamdera.sendToBackend RequestLeaderboardToBackend
+
+                      else
+                        Command.none
+                    )
 
         CellClicked move ->
             model.frontendGame
@@ -184,11 +195,14 @@ update msg ({ localStorage } as model) =
                                 if onlineGame.currentMoveIndex < List.length onlineGame.moveHistory - 1 then
                                     ( model, Command.none )
 
+                                else if onlineGame.currentPlayer /= onlineGame.selfSide || onlineGame.ending /= Nothing || not (isValidMove onlineGame move) then
+                                    ( model, Audio.playSound ErrorSound )
+
                                 else
                                     handlePlayerMove onlineGame model OnlineGameMode move
                                         |> (\( updatedFrontendGame, cmd ) ->
                                                 ( { model | frontendGame = Just <| OnlineGame updatedFrontendGame }
-                                                , cmd
+                                                , Command.batch [ cmd, Effect.Lamdera.sendToBackend (MakeMoveToBackend onlineGame.id move) ]
                                                 )
                                            )
 
@@ -257,9 +271,7 @@ update msg ({ localStorage } as model) =
         StartGameWithFriend ->
             ( { model
                 | route = GameRoute WithFriend
-                , frontendGame =
-                    model.self
-                        |> Maybe.map (\self -> OfflineGame <| initialOfflineFrontendGame self FriendOpponent False)
+                , frontendGame = Just (OfflineGame (initialOfflineFrontendGame FriendOpponent False))
               }
             , Audio.playSound ButtonClickSound
             )
@@ -277,9 +289,9 @@ update msg ({ localStorage } as model) =
             )
 
         StartBotGame difficulty firstPlayer ->
-            model.self
+            Just ()
                 |> Maybe.map
-                    (\self ->
+                    (\() ->
                         let
                             ( botBegins, newSeed ) =
                                 case firstPlayer of
@@ -295,7 +307,7 @@ update msg ({ localStorage } as model) =
                         in
                         ( { model
                             | route = GameRoute <| WithBot difficulty
-                            , frontendGame = Just <| OfflineGame <| initialOfflineFrontendGame self (BotOpponent difficulty) botBegins
+                            , frontendGame = Just <| OfflineGame <| initialOfflineFrontendGame (BotOpponent difficulty) botBegins
                             , seed = newSeed
                           }
                         , Command.batch
@@ -311,7 +323,7 @@ update msg ({ localStorage } as model) =
                 |> Maybe.withDefault ( model, Command.none )
 
         GotTime time ->
-            ( { model | seed = Just <| Random.initialSeed (Effect.Time.posixToMillis time) }
+            ( { model | seed = Just <| Random.initialSeed (Effect.Time.posixToMillis time), now = time }
             , Command.none
             )
 
@@ -321,7 +333,14 @@ update msg ({ localStorage } as model) =
                 , frontendGame = Nothing
                 , tutorialState = Nothing
               }
-            , Audio.playSound ButtonClickSound
+            , Command.batch
+                [ Audio.playSound ButtonClickSound
+                , if model.route == AccountRoute || model.route == LeaderboardRoute then
+                    Nav.pushUrl model.key "/"
+
+                  else
+                    Command.none
+                ]
             )
 
         CancelBotDifficulty ->
@@ -533,10 +552,34 @@ update msg ({ localStorage } as model) =
             )
 
         StartOnlineGame ->
-            ( { model | inMatchmaking = True }
+            let
+                -- "Play again" from a finished online game goes back home while searching
+                leavingFinishedGame =
+                    case model.frontendGame of
+                        Just (OnlineGame game) ->
+                            game.ending /= Nothing
+
+                        _ ->
+                            False
+            in
+            ( { model
+                | inMatchmaking = True
+                , route =
+                    if leavingFinishedGame then
+                        HomeRoute
+
+                    else
+                        model.route
+                , frontendGame =
+                    if leavingFinishedGame then
+                        Nothing
+
+                    else
+                        model.frontendGame
+              }
             , Command.batch
                 [ Effect.Lamdera.sendToBackend JoinMatchmakingToBackend
-                , Audio.playSound PlayOnlineSound
+                , Audio.playSound ButtonClickSound
                 ]
             )
 
@@ -546,7 +589,7 @@ update msg ({ localStorage } as model) =
             )
 
         Tick newTime ->
-            ( model, Command.none )
+            ( { model | now = newTime }, Command.none )
 
         ShowAbandonConfirm ->
             ( { model | showAbandonConfirm = True }, Command.none )
@@ -557,14 +600,9 @@ update msg ({ localStorage } as model) =
         ConfirmAbandon frontendGame ->
             case frontendGame of
                 OnlineGame onlineGame ->
-                    ( { model
-                        | showAbandonConfirm = False
-                        , frontendGame = Just <| OnlineGame { onlineGame | gameResult = Just Lost }
-                      }
-                    , Command.batch
-                        [ Effect.Lamdera.sendToBackend (AbandonGameToBackend onlineGame.id)
-                        , Audio.playSound LoseSound
-                        ]
+                    -- The ending (and the rating change) comes back from the server
+                    ( { model | showAbandonConfirm = False }
+                    , Effect.Lamdera.sendToBackend (AbandonGameToBackend onlineGame.id)
                     )
 
                 OfflineGame offlineGame ->
@@ -578,23 +616,18 @@ update msg ({ localStorage } as model) =
                     )
 
         StartTutorial ->
-            model.self
-                |> Maybe.map
-                    (\self ->
-                        ( { model
-                            | tutorialState = Just TutorialStep1
-                            , frontendGame = Just <| OfflineGame <| getTutorialBoard self TutorialStep1
-                            , route = TutorialRoute
-                            , rulesModalVisible = False
-                          }
-                        , Audio.playSound ButtonClickSound
-                        )
-                    )
-                |> Maybe.withDefault ( model, Command.none )
+            ( { model
+                | tutorialState = Just TutorialStep1
+                , frontendGame = Just <| OfflineGame <| getTutorialBoard TutorialStep1
+                , route = TutorialRoute
+                , rulesModalVisible = False
+              }
+            , Audio.playSound ButtonClickSound
+            )
 
         NextTutorialStep ->
-            Maybe.map2
-                (\tutorialState self ->
+            Maybe.map
+                (\tutorialState ->
                     let
                         ( nextStep, soundCommand ) =
                             case tutorialState of
@@ -618,13 +651,12 @@ update msg ({ localStorage } as model) =
                     in
                     ( { model
                         | tutorialState = nextStep
-                        , frontendGame = Maybe.map (getTutorialBoard self >> OfflineGame) nextStep
+                        , frontendGame = Maybe.map (getTutorialBoard >> OfflineGame) nextStep
                       }
                     , soundCommand
                     )
                 )
                 model.tutorialState
-                model.self
                 |> Maybe.withDefault ( model, Command.none )
 
         CompleteTutorial ->
@@ -645,42 +677,94 @@ update msg ({ localStorage } as model) =
         KeyRight ->
             update RedoMove model
 
-        NavigateToLogin ->
-            ( { model | route = LoginRoute }
-            , Command.none
+        NavigateToAccount ->
+            ( { model | route = AccountRoute, accountForm = emptyAccountForm }
+            , Command.batch [ Nav.pushUrl model.key "/account", Audio.playSound ButtonClickSound ]
+            )
+
+        NavigateToLeaderboard ->
+            ( { model | route = LeaderboardRoute }
+            , Command.batch
+                [ Nav.pushUrl model.key "/leaderboard"
+                , Effect.Lamdera.sendToBackend RequestLeaderboardToBackend
+                , Audio.playSound ButtonClickSound
+                ]
             )
 
         TogglePasswordVisibility ->
-            ( { model | isPasswordVisible = not model.isPasswordVisible }
-            , Command.none
-            )
+            updateAccountForm (\form -> { form | passwordVisible = not form.passwordVisible }) model
 
-        LoginOrSignUpClicked ->
-            case Email.fromString model.loginEmail of
-                Just _ ->
-                    ( { model | login = WaitingForAnswer }
-                    , Effect.Lamdera.sendToBackend (LoginOrSignUpToBackend model.loginEmail model.loginPassword)
-                    )
+        SetAccountMode mode ->
+            updateAccountForm (\form -> { form | mode = mode, error = Nothing }) model
 
-                Nothing ->
-                    ( { model | login = LoginError InvalidEmailError }
-                    , Command.none
-                    )
+        UpdateAccountName name ->
+            updateAccountForm (\form -> { form | name = name, error = Nothing }) model
 
-        UpdateLoginEmail email ->
-            ( { model | loginEmail = email }
-            , Command.none
-            )
+        UpdateAccountPassword password ->
+            updateAccountForm (\form -> { form | password = password, error = Nothing }) model
 
-        UpdateLoginPassword password ->
-            ( { model | loginPassword = password }
-            , Command.none
+        AccountSubmitted ->
+            let
+                form =
+                    model.accountForm
+            in
+            ( { model | accountForm = { form | waiting = True, error = Nothing } }
+            , Effect.Lamdera.sendToBackend
+                (case form.mode of
+                    CreateAccountMode ->
+                        RegisterToBackend form.name form.password
+
+                    LoginMode ->
+                        LoginToBackend form.name form.password
+                )
             )
 
         LogOut ->
-            ( { model | login = NotLoggedIn }
-            , Effect.Lamdera.sendToBackend LogOutToBackend
-            )
+            updateAccountForm (\form -> { form | waiting = True, error = Nothing }) model
+                |> Tuple.mapSecond (\_ -> Effect.Lamdera.sendToBackend LogoutToBackend)
+
+        AskDeleteAccount ask ->
+            updateAccountForm (\form -> { form | confirmDelete = ask, password = "", error = Nothing }) model
+
+        DeleteAccountSubmitted ->
+            updateAccountForm (\form -> { form | waiting = True, error = Nothing }) model
+                |> Tuple.mapSecond (\_ -> Effect.Lamdera.sendToBackend (DeleteAccountToBackend model.accountForm.password))
+
+        StartRename ->
+            updateAccountForm (\form -> { form | renaming = Just (Maybe.map .name model.me |> Maybe.withDefault ""), error = Nothing }) model
+
+        UpdateRename name ->
+            updateAccountForm (\form -> { form | renaming = Just name, error = Nothing }) model
+
+        RenameSubmitted ->
+            case model.accountForm.renaming of
+                Just name ->
+                    updateAccountForm (\form -> { form | waiting = True, error = Nothing }) model
+                        |> Tuple.mapSecond (\_ -> Effect.Lamdera.sendToBackend (RenameToBackend name))
+
+                Nothing ->
+                    ( model, Command.none )
+
+        CancelRename ->
+            updateAccountForm (\form -> { form | renaming = Nothing, error = Nothing }) model
+
+
+emptyAccountForm : AccountForm
+emptyAccountForm =
+    { mode = CreateAccountMode
+    , name = ""
+    , password = ""
+    , passwordVisible = False
+    , waiting = False
+    , error = Nothing
+    , confirmDelete = False
+    , renaming = Nothing
+    }
+
+
+updateAccountForm : (AccountForm -> AccountForm) -> FrontendModel -> ( FrontendModel, Command FrontendOnly ToBackend FrontendMsg )
+updateAccountForm change model =
+    ( { model | accountForm = change model.accountForm }, Command.none )
 
 
 handleUndoMove : FrontendGameState a -> FrontendGameState a
@@ -717,10 +801,9 @@ handleRedoMove frontendGame =
 -- }
 
 
-initialOfflineFrontendGame : Player -> OfflineOpponent -> Bool -> FrontendOfflineGame
-initialOfflineFrontendGame self opponent botIsPlaying =
-    { self = self
-    , boards = List.repeat 9 emptySmallBoard
+initialOfflineFrontendGame : OfflineOpponent -> Bool -> FrontendOfflineGame
+initialOfflineFrontendGame opponent botIsPlaying =
+    { boards = List.repeat 9 emptySmallBoard
     , currentPlayer = X
     , selfSide =
         if botIsPlaying then
@@ -745,50 +828,122 @@ updateFromBackend msg model =
         NoOpToFrontend ->
             ( model, Command.none )
 
-        OpponentLeftToFrontend frontendGame ->
-            ( { model
-                | frontendGame = Just <| OnlineGame <| { frontendGame | gameResult = Just Won }
-              }
-            , Audio.playSound WinSound
-            )
-
         BackendModelReceivedToFrontend backendModel ->
             ( { model | backendModel = Just backendModel }, Command.none )
 
-        SendGameToFrontend frontendGame ->
-            ( { model | frontendGame = Just <| OnlineGame frontendGame, route = GameRoute OnlineGameMode, inMatchmaking = False }, Command.none )
+        ProfileToFrontend profile ->
+            ( { model | me = Just profile }, Command.none )
 
-        JoinMatchmakingToFrontend ->
-            ( { model | inMatchmaking = True }, Command.none )
+        MatchmakingToFrontend queued ->
+            ( { model | inMatchmaking = queued }, Command.none )
 
-        LeftMatchmakingToFrontend ->
-            ( { model | inMatchmaking = False }, Command.none )
+        GameToFrontend incoming ->
+            let
+                -- The turn deadline in this device's clock, whatever its offset to the server
+                game =
+                    { incoming
+                        | turnDeadline =
+                            Effect.Time.millisToPosix
+                                (Effect.Time.posixToMillis model.now
+                                    + Effect.Time.posixToMillis incoming.turnDeadline
+                                    - Effect.Time.posixToMillis incoming.serverNow
+                                )
+                    }
 
-        SendUserToFrontend player ->
-            case player of
-                Authenticated user ->
-                    ( { model | login = Registered, self = Just <| Authenticated user }, Command.none )
+                previous =
+                    case model.frontendGame of
+                        Just (OnlineGame current) ->
+                            if current.id == game.id then
+                                Just current
 
-                Anonymous sessionId_ elo ->
-                    ( { model | login = NotLoggedIn, self = Just <| Anonymous sessionId_ elo }, Command.none )
+                            else
+                                Nothing
 
-        SignUpDone user ->
-            ( { model | login = Registered, self = Just <| Authenticated user, route = HomeRoute }
-            , Command.none
-            )
+                        _ ->
+                            Nothing
 
-        SignInDone user ->
-            ( { model | login = Registered, self = Just <| Authenticated user, route = HomeRoute }
-            , Command.none
-            )
+                isNew =
+                    previous == Nothing
 
-        WrongPassword error ->
-            ( { model | login = LoginError error }
-            , Command.none
-            )
+                justEnded =
+                    game.ending /= Nothing && Maybe.andThen .ending previous == Nothing
 
-        SendFinishedGameToFrontend frontendGame ->
-            ( { model | frontendGame = Just <| OnlineGame frontendGame }, Command.none )
+                opponentMoved =
+                    case previous of
+                        Just current ->
+                            List.length game.moveHistory > List.length current.moveHistory && game.currentPlayer == game.selfSide
+
+                        Nothing ->
+                            False
+
+                -- Show a new game only if the player is not busy elsewhere (an old finished game left open stays)
+                sound =
+                    if justEnded && not isNew then
+                        case Maybe.map .result game.ending of
+                            Just Won ->
+                                Audio.playSound WinSound
+
+                            Just Lost ->
+                                Audio.playSound LoseSound
+
+                            _ ->
+                                Audio.playSound DrawSound
+
+                    else if isNew && game.ending == Nothing then
+                        Audio.playSound PlayOnlineSound
+
+                    else if opponentMoved then
+                        case game.lastMove |> Maybe.andThen (\m -> List.getAt m.boardIndex game.boards) |> Maybe.andThen .winner of
+                            Just _ ->
+                                Audio.playSound SmallWinSound
+
+                            Nothing ->
+                                Audio.playSound (MoveSound (GameLogic.nextPlayer game.selfSide))
+
+                    else
+                        Command.none
+            in
+            if isNew && game.ending /= Nothing && model.route /= GameRoute OnlineGameMode then
+                -- A finished game the player already left: don't pull them back into it
+                ( model, Command.none )
+
+            else
+                ( { model
+                    | frontendGame = Just (OnlineGame game)
+                    , route = GameRoute OnlineGameMode
+                    , inMatchmaking = False
+                    , showAbandonConfirm = model.showAbandonConfirm && game.ending == Nothing
+                  }
+                , Command.batch
+                    [ sound
+                    , if model.route /= GameRoute OnlineGameMode then
+                        Nav.pushUrl model.key "/"
+
+                      else
+                        Command.none
+                    ]
+                )
+
+        AccountResultToFrontend op maybeError ->
+            let
+                form =
+                    model.accountForm
+            in
+            case maybeError of
+                Just error ->
+                    ( { model | accountForm = { form | waiting = False, error = Just error } }, Audio.playSound ErrorSound )
+
+                Nothing ->
+                    case op of
+                        OpRename ->
+                            ( { model | accountForm = { form | waiting = False, renaming = Nothing } }, Command.none )
+
+                        _ ->
+                            -- Signed in, out, or deleted: the profile has come with it
+                            ( { model | accountForm = emptyAccountForm }, Command.none )
+
+        LeaderboardToFrontend board ->
+            ( { model | leaderboard = Just board }, Command.none )
 
 
 isValidMove : FrontendGameState a -> Move -> Bool
@@ -891,12 +1046,7 @@ handlePlayerMove frontendGame model gameMode move =
                 )
 
             OnlineGameMode ->
-                ( updatedFrontendGame
-                , Command.batch
-                    [ soundCommand
-                    , Effect.Lamdera.sendToBackend <| MakeMoveToBackend move
-                    ]
-                )
+                ( updatedFrontendGame, soundCommand )
 
             WithFriend ->
                 ( updatedFrontendGame, soundCommand )
@@ -1001,8 +1151,11 @@ view model =
                     ( AdminRoute, _, _ ) ->
                         Admin.view userConfig model.backendModel
 
-                    ( LoginRoute, _, _ ) ->
-                        viewLogin userConfig model
+                    ( AccountRoute, _, _ ) ->
+                        viewAccount userConfig model
+
+                    ( LeaderboardRoute, _, _ ) ->
+                        viewLeaderboard userConfig model
 
                     _ ->
                         text "SHOULD NOT HAPPEN"
@@ -1010,7 +1163,7 @@ view model =
                     ++ Debugger.view userConfig model
                     ++ [ case model.frontendGame of
                             Just (OnlineGame onlineGame) ->
-                                onlineGame.gameResult |> Maybe.map (viewGameResultModal userConfig) |> Maybe.withDefault (text "")
+                                onlineGame.ending |> Maybe.map (viewOnlineResultModal userConfig model) |> Maybe.withDefault (text "")
 
                             Just (OfflineGame offlineGame) ->
                                 offlineGame.gameResult |> Maybe.map (viewGameResultModal userConfig) |> Maybe.withDefault (text "")
@@ -1114,6 +1267,7 @@ viewHome ({ t, c } as userConfig) model =
                , style "max-width" "400px"
                , style "width" "90%"
                , style "color" c.text
+               , style "margin" "64px 0 16px"
                ]
         )
         [ if model.botDifficultyMenuOpen then
@@ -1121,31 +1275,14 @@ viewHome ({ t, c } as userConfig) model =
 
           else
             div []
-                [ case ( model.login, model.self ) of
-                    ( Registered, Just (Authenticated user) ) ->
-                        div
-                            [ style "font-size" "0.8em"
-                            , style "margin-bottom" "10px"
-                            , style "opacity" "0.8"
-                            ]
-                            [ div [] [ text t.loggedInAs, text user.name ]
-                            , div [] [ text t.eloRating, text (String.fromInt user.elo) ]
-                            ]
-
-                    _ ->
-                        text ""
+                [ viewProfileChip userConfig model
                 , T.h1 c t.welcome
                 , T.text c t.description
                 , playOnlineButton userConfig model
                 , viewGameButton userConfig (Dom.id "gameWithBot") t.playWithBot StartGameWithBot
+                , viewGameButton userConfig (Dom.id "leaderboard") t.leaderboardTitle NavigateToLeaderboard
                 , viewGameButton userConfig (Dom.id "toggleRules") t.rulesTitle ToggleRulesModal
                 , viewGameButton userConfig (Dom.id "gameWithFriend") t.playWithFriend StartGameWithFriend
-                , case model.login of
-                    Registered ->
-                        viewGameButton userConfig (Dom.id "logout") t.logoutButton LogOut
-
-                    _ ->
-                        viewGameButton userConfig (Dom.id "login") t.loginTitle NavigateToLogin
                 ]
         , if model.rulesModalVisible then
             viewRulesModal userConfig model
@@ -1201,8 +1338,8 @@ viewGame ({ t, c } as userConfig) model frontendGame mode =
     div
         [ style "display" "flex"
         , style "flex-direction" "column"
-        , style "padding-top" "20px"
-        , style "padding-bottom" "20px"
+        , style "padding-top" "56px"
+        , style "padding-bottom" "10px"
         , style "border-radius" "20px"
         , style "box-shadow" "0 10px 30px rgba(0, 0, 0, 0.1)"
         , style "width" "100%"
@@ -1219,10 +1356,15 @@ viewGame ({ t, c } as userConfig) model frontendGame mode =
             , style "padding" "10px"
             , style "flex-shrink" "0"
             ]
-            [ text gameTitle
+            [ case frontendGame of
+                OnlineGame _ ->
+                    text ""
+
+                OfflineGame _ ->
+                    text gameTitle
             , case frontendGame of
                 OnlineGame onlineGame ->
-                    viewStatusOnline userConfig onlineGame
+                    viewStatusOnline userConfig model onlineGame
 
                 OfflineGame offlineGame ->
                     viewStatusOffline userConfig offlineGame mode
@@ -1607,68 +1749,127 @@ playerToString t player =
             t.playerO
 
 
-viewStatusOnline : UserConfig -> FrontendOnlineGame -> Html FrontendMsg
-viewStatusOnline ({ t, c } as userConfig) frontendGame =
+viewStatusOnline : UserConfig -> FrontendModel -> FrontendOnlineGame -> Html FrontendMsg
+viewStatusOnline ({ t, c } as userConfig) model game =
     let
-        isOpponentTurn =
-            frontendGame.selfSide /= frontendGame.currentPlayer
+        myTurn =
+            game.selfSide == game.currentPlayer
+
+        secondsLeft =
+            Basics.max 0 ((Effect.Time.posixToMillis game.turnDeadline - Effect.Time.posixToMillis model.now + 999) // 1000)
+
+        seatLine seat side isMe =
+            div
+                [ style "display" "flex"
+                , style "align-items" "center"
+                , style "justify-content" "space-between"
+                , style "gap" "8px"
+                , style "padding" "4px 10px"
+                , style "border-radius" "10px"
+                , style "background-color"
+                    (if game.ending == Nothing && game.currentPlayer == side then
+                        c.secondaryBackground
+
+                     else
+                        "transparent"
+                    )
+                ]
+                [ div [ style "display" "flex", style "align-items" "center", style "gap" "8px", style "min-width" "0" ]
+                    [ span [ class "game-symbol", style "font-size" "1.6em", style "font-weight" "bold", style "color" (sideColor side) ]
+                        [ text
+                            (case side of
+                                X ->
+                                    "X"
+
+                                O ->
+                                    "O"
+                            )
+                        ]
+                    , span
+                        [ style "overflow" "hidden"
+                        , style "text-overflow" "ellipsis"
+                        , style "white-space" "nowrap"
+                        , Dom.idToAttribute
+                            (Dom.id
+                                (if isMe then
+                                    "online-me"
+
+                                 else
+                                    "online-opponent"
+                                )
+                            )
+                        ]
+                        [ text seat.name ]
+                    , if not isMe && game.opponentAway then
+                        span [ style "opacity" "0.6" ] [ text t.opponentAway ]
+
+                      else
+                        text ""
+                    ]
+                , span [ style "opacity" "0.8", style "white-space" "nowrap" ] [ text (Rating.label seat.rating) ]
+                ]
     in
     div
-        [ style "margin" "10px 0"
-        , style "color" c.text
+        [ style "color" c.text
         , style "font-size" "0.7em"
+        , style "display" "flex"
+        , style "flex-direction" "column"
+        , style "gap" "2px"
         ]
-        [ div
+        [ seatLine game.opponent (GameLogic.nextPlayer game.selfSide) False
+        , div
             [ style "display" "flex"
             , style "justify-content" "center"
             , style "align-items" "center"
             , style "gap" "10px"
+            , style "min-height" "1.6em"
             ]
-            [ text <|
-                case frontendGame.gameResult of
-                    Just Won ->
-                        t.youWon
+            (case game.ending of
+                Just _ ->
+                    [ text t.gameOver ]
 
-                    Just Lost ->
-                        t.youLost
+                Nothing ->
+                    [ text
+                        (if myTurn then
+                            t.yourTurn
 
-                    Just Draw ->
-                        t.draw
+                         else
+                            t.enemyTurn
+                        )
+                    , span
+                        [ Dom.idToAttribute (Dom.id "turn-timer")
+                        , style "font-variant-numeric" "tabular-nums"
+                        , style "color"
+                            (if secondsLeft <= 10 then
+                                Color.danger
 
-                    Nothing ->
-                        case frontendGame.winner of
-                            Just winner ->
-                                if frontendGame.selfSide == winner then
-                                    t.youWon
+                             else
+                                c.text
+                            )
+                        , style "animation"
+                            (if secondsLeft <= 10 && myTurn then
+                                "pulse 1s infinite"
 
-                                else
-                                    t.youLost
-
-                            Nothing ->
-                                if isBigBoardComplete frontendGame.boards then
-                                    t.draw
-
-                                else if isOpponentTurn then
-                                    t.enemyTurn
-
-                                else
-                                    t.yourTurn
-            ]
-        , div
-            [ style "display" "flex"
-            , style "justify-content" "space-between"
-            , style "margin-top" "10px"
-            ]
-            [ div []
-                [ text t.eloRating
-                , Elo.getEloRating frontendGame.self |> String.fromInt |> text
-                ]
-            , div []
-                [ text t.eloRating
-                , Elo.getEloRating frontendGame.opponent |> String.fromInt |> text
-                ]
-            ]
+                             else
+                                "none"
+                            )
+                        ]
+                        [ text ("⏱ " ++ String.fromInt secondsLeft) ]
+                    ]
+            )
+        , seatLine game.me game.selfSide True
         ]
+
+
+sideColor : PlayerSide -> String
+sideColor side =
+    -- Same colours as the marks on the board
+    case side of
+        X ->
+            Color.danger
+
+        O ->
+            Color.primary
 
 
 viewStatusOffline : UserConfig -> FrontendOfflineGame -> GameMode -> Html FrontendMsg
@@ -1742,25 +1943,6 @@ viewStatusOffline ({ t, c } as userConfig) frontendGame mode =
               else
                 text ""
             ]
-        , case mode of
-            WithBot difficulty ->
-                div
-                    [ style "display" "flex"
-                    , style "justify-content" "space-between"
-                    , style "margin-top" "10px"
-                    ]
-                    [ div []
-                        [ text t.eloRating
-                        , Elo.getEloRating frontendGame.self |> String.fromInt |> text
-                        ]
-                    , div []
-                        [ text t.eloRating
-                        , Elo.getEloRatingFromDifficulty difficulty |> String.fromInt |> text
-                        ]
-                    ]
-
-            _ ->
-                text ""
         ]
 
 
@@ -2151,6 +2333,7 @@ subscriptions : FrontendModel -> Subscription FrontendOnly FrontendMsg
 subscriptions model =
     Subscription.batch
         [ LocalStorage.receiveLocalStorage ReceivedLocalStorage
+        , Effect.Time.every (Duration.seconds 1) Tick
         , if model.tutorialState == Nothing then
             Effect.Browser.Events.onKeyDown
                 (D.map
@@ -2325,149 +2508,594 @@ isDark preference systemMode =
             systemMode == Dark
 
 
-viewLogin : UserConfig -> FrontendModel -> Html FrontendMsg
-viewLogin ({ t, c } as userConfig) model =
+viewProfileChip : UserConfig -> FrontendModel -> Html FrontendMsg
+viewProfileChip ({ t, c } as userConfig) model =
+    case model.me of
+        Just me ->
+            button
+                [ onClick NavigateToAccount
+                , Dom.idToAttribute (Dom.id "profile-chip")
+                , style "display" "inline-flex"
+                , style "align-items" "center"
+                , style "gap" "8px"
+                , style "padding" "8px 14px"
+                , style "margin-bottom" "12px"
+                , style "border-radius" "999px"
+                , style "border" ("2px solid " ++ c.border)
+                , style "background-color" c.background
+                , style "color" c.text
+                , style "font-family" "inherit"
+                , style "font-size" "0.7em"
+                , style "cursor" "pointer"
+                , attribute "aria-label" (me.name ++ " " ++ Rating.label me.rating)
+                ]
+                [ span [] [ text (tierEmoji (Rating.tierFor me.rating)) ]
+                , span [ style "max-width" "12em", style "overflow" "hidden", style "text-overflow" "ellipsis", style "white-space" "nowrap" ] [ text me.name ]
+                , span [ style "opacity" "0.75" ] [ text (Rating.label me.rating) ]
+                ]
+
+        Nothing ->
+            div [ style "height" "2.6em" ] []
+
+
+tierEmoji : Rating.Tier -> String
+tierEmoji tier =
+    case tier of
+        Rating.Unranked ->
+            "🌱"
+
+        Rating.Bronze ->
+            "🥉"
+
+        Rating.Silver ->
+            "🥈"
+
+        Rating.Gold ->
+            "🥇"
+
+        Rating.Platinum ->
+            "💠"
+
+        Rating.Diamond ->
+            "💎"
+
+        Rating.Master ->
+            "👑"
+
+
+tierName : Translation -> Rating.Tier -> String
+tierName t tier =
+    case tier of
+        Rating.Unranked ->
+            t.tierUnranked
+
+        Rating.Bronze ->
+            t.tierBronze
+
+        Rating.Silver ->
+            t.tierSilver
+
+        Rating.Gold ->
+            t.tierGold
+
+        Rating.Platinum ->
+            t.tierPlatinum
+
+        Rating.Diamond ->
+            t.tierDiamond
+
+        Rating.Master ->
+            t.tierMaster
+
+
+viewOnlineResultModal : UserConfig -> FrontendModel -> GameEnding -> Html FrontendMsg
+viewOnlineResultModal ({ t, c } as userConfig) model ending =
+    let
+        delta =
+            round ending.ratingAfter.value - round ending.ratingBefore.value
+
+        tierBefore =
+            Rating.tierFor ending.ratingBefore
+
+        tierAfter =
+            Rating.tierFor ending.ratingAfter
+
+        tierRank tier =
+            case tier of
+                Rating.Unranked ->
+                    0
+
+                Rating.Bronze ->
+                    1
+
+                Rating.Silver ->
+                    2
+
+                Rating.Gold ->
+                    3
+
+                Rating.Platinum ->
+                    4
+
+                Rating.Diamond ->
+                    5
+
+                Rating.Master ->
+                    6
+    in
     div
-        (Container.card c
-            ++ [ style "text-align" "center"
-               , style "max-width" "400px"
-               , style "width" "90%"
-               , style "color" c.text
-               ]
-        )
-        [ T.h1 c t.loginTitle
-        , div
-            [ style "margin-bottom" "20px"
-            , style "font-size" "0.8em"
-            ]
-            [ case model.login of
-                LoginError error ->
-                    div
-                        [ style "color" Color.danger ]
-                        [ text <|
-                            case error of
-                                WrongPasswordError ->
-                                    t.wrongPassword
+        Modal.overlay
+        [ div
+            (Modal.container c ++ [ Dom.idToAttribute (Dom.id "online-result") ])
+            [ T.h2 c
+                (case ending.result of
+                    Won ->
+                        t.youWon
 
-                                PasswordTooShortError ->
-                                    t.passwordTooShort
+                    Lost ->
+                        t.youLost
 
-                                InvalidEmailError ->
-                                    t.invalidEmail
-                        ]
+                    Draw ->
+                        t.draw
+                )
+            , case ( ending.reason, ending.result ) of
+                ( ByForfeit, Won ) ->
+                    T.text c t.opponentResigned
+
+                ( ByTimeout, Won ) ->
+                    T.text c t.opponentTimedOut
+
+                ( ByTimeout, Lost ) ->
+                    T.text c t.youTimedOut
 
                 _ ->
                     text ""
-            ]
-        , div
-            [ style "display" "flex"
-            , style "flex-direction" "column"
-            , style "gap" "20px"
-            , style "margin" "20px 0"
-            ]
-            [ div
-                [ style "display" "flex"
-                , style "flex-direction" "column"
-                , style "align-items" "flex-start"
-                , style "gap" "5px"
-                ]
-                [ label [ style "font-size" "0.8em" ] [ text t.emailLabel ]
-                , input
-                    [ type_ "email"
-                    , placeholder t.emailPlaceholder
-                    , value model.loginEmail
-                    , onInput UpdateLoginEmail
-                    , style "width" "100%"
-                    , style "padding" "10px"
-                    , style "border-radius" "5px"
-                    , style "border" ("1px solid " ++ c.border)
-                    , style "background-color" c.background
-                    , style "color" c.text
-                    , style "font-family" "inherit"
-                    ]
-                    []
-                ]
             , div
-                [ style "display" "flex"
-                , style "flex-direction" "column"
-                , style "align-items" "flex-start"
-                , style "gap" "5px"
+                [ style "margin" "16px 0"
+                , style "font-size" "0.9em"
+                , style "display" "flex"
+                , style "justify-content" "center"
+                , style "align-items" "baseline"
+                , style "gap" "10px"
+                , Dom.idToAttribute (Dom.id "rating-change")
                 ]
-                [ label [ style "font-size" "0.8em" ] [ text t.passwordLabel ]
-                , div
-                    [ style "position" "relative"
-                    , style "width" "100%"
-                    ]
-                    [ input
-                        [ type_
-                            (if model.isPasswordVisible then
-                                "text"
+                [ span [] [ text (Rating.label ending.ratingAfter) ]
+                , span
+                    [ style "color"
+                        (if delta > 0 then
+                            c.success
 
-                             else
-                                "password"
-                            )
-                        , placeholder t.passwordPlaceholder
-                        , value model.loginPassword
-                        , onInput UpdateLoginPassword
-                        , style "width" "100%"
-                        , style "padding" "10px"
-                        , style "border-radius" "5px"
-                        , style "border" ("1px solid " ++ c.border)
-                        , style "background-color" c.background
-                        , style "color" c.text
-                        , style "font-family" "inherit"
-                        ]
-                        []
-                    , button
-                        [ style "position" "absolute"
-                        , style "right" "10px"
-                        , style "top" "50%"
-                        , style "transform" "translateY(-50%)"
-                        , style "background" "none"
-                        , style "border" "none"
-                        , style "cursor" "pointer"
-                        , style "color" c.text
-                        , style "font-size" "1.2em"
-                        , onClick TogglePasswordVisibility
-                        ]
-                        [ if model.isPasswordVisible then
-                            SvgIcons.eye c.text
+                         else if delta < 0 then
+                            c.danger
+
+                         else
+                            c.text
+                        )
+                    , style "font-size" "0.8em"
+                    ]
+                    [ text
+                        ((if delta > 0 then
+                            "+"
 
                           else
-                            SvgIcons.eyeClosed c.text
-                        ]
+                            ""
+                         )
+                            ++ String.fromInt delta
+                        )
                     ]
                 ]
-            ]
-        , case model.login of
-            WaitingForAnswer ->
-                div
-                    [ style "margin" "20px 0"
-                    , style "color" c.text
-                    ]
-                    [ text t.loggingIn ]
+            , if tierRank tierAfter > tierRank tierBefore then
+                div [ style "margin-bottom" "16px", style "animation" "pulse 1.2s infinite" ]
+                    [ text (tierEmoji tierAfter ++ " " ++ t.promoted ++ " " ++ tierName t tierAfter) ]
 
-            NotLoggedIn ->
-                button
-                    (Button.primary userConfig
-                        ++ [ onClick LoginOrSignUpClicked
-                           , style "margin" "20px 0"
-                           , style "width" "100%"
-                           ]
-                    )
-                    [ text t.loginOrSignUpButton ]
+              else if tierRank tierAfter < tierRank tierBefore && tierAfter /= Rating.Unranked then
+                div [ style "margin-bottom" "16px", style "opacity" "0.8" ]
+                    [ text (tierEmoji tierAfter ++ " " ++ tierName t tierAfter) ]
 
-            LoginError _ ->
-                button
-                    (Button.primary userConfig
-                        ++ [ onClick LoginOrSignUpClicked
-                           , style "margin" "20px 0"
-                           , style "width" "100%"
-                           ]
-                    )
-                    [ text t.loginOrSignUpButton ]
-
-            Registered ->
+              else
                 text ""
-        , viewGameButton userConfig (Dom.id "returnToMenu") t.backToMenu ReturnToMenu
+            , div [ style "display" "flex", style "flex-direction" "column", style "gap" "10px" ]
+                [ button
+                    (Button.primary userConfig
+                        ++ [ onClick StartOnlineGame
+                           , Dom.idToAttribute (Dom.id "play-again-button")
+                           ]
+                    )
+                    [ text t.playAgain ]
+                , button
+                    (Button.secondary userConfig
+                        ++ [ onClick ReturnToMenu
+                           , Dom.idToAttribute (Dom.id "back-to-menu-button")
+                           ]
+                    )
+                    [ text t.backToMenu ]
+                ]
+            ]
+        ]
+
+
+viewTextInput : Theme -> { id : String, label : String, value : String, kind : String, onChange : String -> FrontendMsg, autocomplete : String } -> Html FrontendMsg
+viewTextInput c field =
+    div
+        [ style "display" "flex"
+        , style "flex-direction" "column"
+        , style "align-items" "flex-start"
+        , style "gap" "6px"
+        , style "width" "100%"
+        ]
+        [ label [ for field.id, style "font-size" "0.7em" ] [ text field.label ]
+        , input
+            [ id field.id
+            , type_ field.kind
+            , value field.value
+            , onInput field.onChange
+            , attribute "autocomplete" field.autocomplete
+            , attribute "autocapitalize" "off"
+            , attribute "spellcheck" "false"
+            , style "width" "100%"
+            , style "box-sizing" "border-box"
+            , style "padding" "12px"
+            , style "border-radius" "8px"
+            , style "border" ("1px solid " ++ c.border)
+            , style "background-color" c.background
+            , style "color" c.text
+            , style "font-family" "inherit"
+            , style "font-size" "16px"
+            ]
+            []
+        ]
+
+
+accountErrorText : Translation -> AccountError -> String
+accountErrorText t error =
+    case error of
+        NameTaken ->
+            t.errorNameTaken
+
+        BadName ->
+            t.errorBadName
+
+        BadPassword ->
+            t.errorBadPassword
+
+        WrongCredentials ->
+            t.errorWrongCredentials
+
+        Locked ->
+            t.errorLocked
+
+        Busy ->
+            t.errorBusy
+
+        AlreadySignedIn ->
+            t.errorAlreadySignedIn
+
+        NotSignedIn ->
+            t.errorNotSignedIn
+
+
+viewAccount : UserConfig -> FrontendModel -> Html FrontendMsg
+viewAccount ({ t, c } as userConfig) model =
+    let
+        form =
+            model.accountForm
+
+        errorLine =
+            case form.error of
+                Just error ->
+                    div [ style "color" c.danger, style "font-size" "0.7em", Dom.idToAttribute (Dom.id "account-error") ] [ text (accountErrorText t error) ]
+
+                Nothing ->
+                    text ""
+
+        submitAttrs enabled msg =
+            if enabled && not form.waiting then
+                [ onClick msg ]
+
+            else
+                Button.disabled
+    in
+    div
+        (Container.card c
+            ++ [ style "text-align" "center"
+               , style "max-width" "420px"
+               , style "width" "90%"
+               , style "color" c.text
+               , style "display" "flex"
+               , style "flex-direction" "column"
+               , style "gap" "14px"
+               , style "margin" "64px 0 16px"
+               ]
+        )
+        (case model.me of
+            Nothing ->
+                [ T.text c t.searching ]
+
+            Just me ->
+                [ T.h2 c t.accountTitle
+                , viewProfileSummary userConfig me
+                , case form.renaming of
+                    Just newName ->
+                        div [ style "display" "flex", style "flex-direction" "column", style "gap" "10px" ]
+                            [ viewTextInput c { id = "rename-input", label = t.pseudoLabel, value = newName, kind = "text", onChange = UpdateRename, autocomplete = "nickname" }
+                            , errorLine
+                            , button (Button.primary userConfig ++ submitAttrs True RenameSubmitted ++ [ Dom.idToAttribute (Dom.id "rename-submit") ]) [ text t.save ]
+                            , button (Button.secondary userConfig ++ [ onClick CancelRename ]) [ text t.cancelAbandon ]
+                            ]
+
+                    Nothing ->
+                        button (Button.secondary userConfig ++ [ onClick StartRename, Dom.idToAttribute (Dom.id "rename-button") ]) [ text t.changePseudo ]
+                , if me.signedIn then
+                    if form.confirmDelete then
+                        div [ style "display" "flex", style "flex-direction" "column", style "gap" "10px" ]
+                            [ T.text c t.deleteAccountWarning
+                            , viewTextInput c { id = "delete-password", label = t.passwordLabel, value = form.password, kind = "password", onChange = UpdateAccountPassword, autocomplete = "current-password" }
+                            , if form.renaming == Nothing then
+                                errorLine
+
+                              else
+                                text ""
+                            , button (Button.danger userConfig ++ submitAttrs (form.password /= "") DeleteAccountSubmitted ++ [ Dom.idToAttribute (Dom.id "delete-submit") ]) [ text t.deleteAccount ]
+                            , button (Button.secondary userConfig ++ [ onClick (AskDeleteAccount False) ]) [ text t.cancelAbandon ]
+                            ]
+
+                    else
+                        div [ style "display" "flex", style "flex-direction" "column", style "gap" "10px" ]
+                            [ T.text c t.signedInNote
+                            , button (Button.secondary userConfig ++ submitAttrs True LogOut ++ [ Dom.idToAttribute (Dom.id "logout") ]) [ text t.logoutButton ]
+                            , button
+                                [ onClick (AskDeleteAccount True)
+                                , Dom.idToAttribute (Dom.id "delete-account")
+                                , style "background" "none"
+                                , style "border" "none"
+                                , style "color" c.danger
+                                , style "font-family" "inherit"
+                                , style "font-size" "0.6em"
+                                , style "cursor" "pointer"
+                                , style "text-decoration" "underline"
+                                ]
+                                [ text t.deleteAccount ]
+                            ]
+
+                  else
+                    div [ style "display" "flex", style "flex-direction" "column", style "gap" "12px" ]
+                        [ T.text c t.guestNote
+                        , div [ style "display" "flex", style "gap" "8px", style "justify-content" "center" ]
+                            [ viewModeTab userConfig (form.mode == CreateAccountMode) t.createAccount (SetAccountMode CreateAccountMode) "tab-create"
+                            , viewModeTab userConfig (form.mode == LoginMode) t.loginTitle (SetAccountMode LoginMode) "tab-login"
+                            ]
+                        , viewTextInput c
+                            { id = "account-name"
+                            , label =
+                                if form.mode == LoginMode then
+                                    t.pseudoOrEmailLabel
+
+                                else
+                                    t.pseudoLabel
+                            , value = form.name
+                            , kind = "text"
+                            , onChange = UpdateAccountName
+                            , autocomplete = "username"
+                            }
+                        , viewTextInput c
+                            { id = "account-password"
+                            , label = t.passwordLabel
+                            , value = form.password
+                            , kind =
+                                if form.passwordVisible then
+                                    "text"
+
+                                else
+                                    "password"
+                            , onChange = UpdateAccountPassword
+                            , autocomplete =
+                                if form.mode == LoginMode then
+                                    "current-password"
+
+                                else
+                                    "new-password"
+                            }
+                        , button
+                            [ onClick TogglePasswordVisibility
+                            , style "align-self" "flex-start"
+                            , style "background" "none"
+                            , style "border" "none"
+                            , style "color" c.text
+                            , style "opacity" "0.7"
+                            , style "font-family" "inherit"
+                            , style "font-size" "0.6em"
+                            , style "cursor" "pointer"
+                            ]
+                            [ text
+                                (if form.passwordVisible then
+                                    "🙈 " ++ t.hidePassword
+
+                                 else
+                                    "👁 " ++ t.showPassword
+                                )
+                            ]
+                        , if form.mode == CreateAccountMode then
+                            div [ style "font-size" "0.6em", style "opacity" "0.75" ] [ text t.createAccountHint ]
+
+                          else
+                            div [ style "font-size" "0.6em", style "opacity" "0.75" ] [ text t.loginHint ]
+                        , errorLine
+                        , button
+                            (Button.primary userConfig
+                                ++ submitAttrs (form.name /= "" && form.password /= "") AccountSubmitted
+                                ++ [ Dom.idToAttribute (Dom.id "account-submit") ]
+                            )
+                            [ text
+                                (if form.waiting then
+                                    "…"
+
+                                 else if form.mode == CreateAccountMode then
+                                    t.createAccount
+
+                                 else
+                                    t.loginTitle
+                                )
+                            ]
+                        ]
+                , button (Button.secondary userConfig ++ [ onClick ReturnToMenu, Dom.idToAttribute (Dom.id "account-back") ]) [ text t.backToMenu ]
+                ]
+        )
+
+
+viewModeTab : UserConfig -> Bool -> String -> FrontendMsg -> String -> Html FrontendMsg
+viewModeTab { c } selected label msg htmlId =
+    button
+        [ onClick msg
+        , Dom.idToAttribute (Dom.id htmlId)
+        , style "flex" "1"
+        , style "padding" "10px 6px"
+        , style "border-radius" "8px"
+        , style "border" ("1px solid " ++ c.border)
+        , style "background-color"
+            (if selected then
+                c.primary
+
+             else
+                c.background
+            )
+        , style "color"
+            (if selected then
+                "white"
+
+             else
+                c.text
+            )
+        , style "font-family" "inherit"
+        , style "font-size" "0.6em"
+        , style "cursor" "pointer"
+        ]
+        [ text label ]
+
+
+viewProfileSummary : UserConfig -> MyProfile -> Html FrontendMsg
+viewProfileSummary { t, c } me =
+    let
+        tier =
+            Rating.tierFor me.rating
+    in
+    div [ style "display" "flex", style "flex-direction" "column", style "gap" "6px", style "font-size" "0.75em" ]
+        [ div [ style "font-size" "1.3em", Dom.idToAttribute (Dom.id "account-name-shown") ] [ text me.name ]
+        , div [] [ text (tierEmoji tier ++ " " ++ tierName t tier ++ " · " ++ Rating.label me.rating) ]
+        , case Rating.nextTierAt me.rating of
+            Just ( next, at ) ->
+                div [ style "opacity" "0.7", style "font-size" "0.85em" ] [ text (tierName t next ++ " " ++ t.at ++ " " ++ String.fromInt at) ]
+
+            Nothing ->
+                if Rating.isProvisional me.rating then
+                    div [ style "opacity" "0.7", style "font-size" "0.85em" ] [ text t.provisionalNote ]
+
+                else
+                    text ""
+        , div [ style "opacity" "0.8", style "font-size" "0.85em" ]
+            [ text
+                (String.fromInt me.games
+                    ++ " "
+                    ++ t.gamesPlayed
+                    ++ " · "
+                    ++ String.fromInt me.wins
+                    ++ " "
+                    ++ t.winsShort
+                    ++ " · "
+                    ++ String.fromInt me.draws
+                    ++ " "
+                    ++ t.drawsShort
+                    ++ " · "
+                    ++ String.fromInt me.losses
+                    ++ " "
+                    ++ t.lossesShort
+                )
+            ]
+        , case me.rank of
+            Just rank ->
+                div [ style "font-size" "0.85em" ] [ text ("#" ++ String.fromInt rank ++ " " ++ t.inLeaderboard) ]
+
+            Nothing ->
+                text ""
+        ]
+
+
+viewLeaderboard : UserConfig -> FrontendModel -> Html FrontendMsg
+viewLeaderboard ({ t, c } as userConfig) model =
+    let
+        row r =
+            tr
+                [ style "background-color"
+                    (if r.isMe then
+                        c.secondaryBackground
+
+                     else
+                        "transparent"
+                    )
+                , style "font-weight"
+                    (if r.isMe then
+                        "bold"
+
+                     else
+                        "normal"
+                    )
+                ]
+                [ td [ style "padding" "6px 4px", style "text-align" "right", style "opacity" "0.7" ] [ text (String.fromInt r.rank) ]
+                , td [ style "padding" "6px 4px" ] [ text (tierEmoji (Rating.tierFor r.rating)) ]
+                , td
+                    [ style "padding" "6px 4px"
+                    , style "text-align" "left"
+                    , style "max-width" "9em"
+                    , style "overflow" "hidden"
+                    , style "text-overflow" "ellipsis"
+                    , style "white-space" "nowrap"
+                    ]
+                    [ text r.name ]
+                , td [ style "padding" "6px 4px", style "text-align" "right" ] [ text (Rating.label r.rating) ]
+                ]
+    in
+    div
+        (Container.card c
+            ++ [ style "text-align" "center"
+               , style "max-width" "460px"
+               , style "width" "92%"
+               , style "color" c.text
+               , style "max-height" "calc(100dvh - 90px)"
+               , style "margin-top" "64px"
+               , style "box-sizing" "border-box"
+               , style "display" "flex"
+               , style "flex-direction" "column"
+               , style "gap" "12px"
+               ]
+        )
+        [ T.h2 c t.leaderboardTitle
+        , case model.leaderboard of
+            Nothing ->
+                T.text c "…"
+
+            Just board ->
+                div [ style "overflow-y" "auto", style "min-height" "0", style "flex" "1" ]
+                    [ table [ style "width" "100%", style "border-collapse" "collapse", style "font-size" "0.65em", Dom.idToAttribute (Dom.id "leaderboard-table") ]
+                        [ tbody []
+                            (List.map row board.top
+                                ++ (case board.me of
+                                        Just me ->
+                                            if me.rank > 100 then
+                                                [ tr [] [ td [ colspan 4, style "opacity" "0.5" ] [ text "…" ] ], row me ]
+
+                                            else
+                                                []
+
+                                        Nothing ->
+                                            []
+                                   )
+                            )
+                        ]
+                    ]
+        , case ( model.leaderboard |> Maybe.andThen .me, model.me ) of
+            ( Nothing, Just _ ) ->
+                div [ style "font-size" "0.6em", style "opacity" "0.75" ] [ text t.leaderboardHowTo ]
+
+            _ ->
+                text ""
+        , button (Button.secondary userConfig ++ [ onClick ReturnToMenu, Dom.idToAttribute (Dom.id "leaderboard-back") ]) [ text t.backToMenu ]
         ]

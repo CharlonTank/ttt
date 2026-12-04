@@ -1,18 +1,494 @@
-module Tests exposing (..)
+module Tests exposing (suite)
 
+import Accounts
 import Backend
+import Crypto.Hash
 import Effect.Browser.Dom as Dom
+import Effect.Command exposing (BackendOnly, Command)
 import Effect.Http exposing (Response(..))
-import Effect.Lamdera
+import Effect.Lamdera exposing (SessionId)
 import Effect.Test exposing (FileUpload(..), HttpResponse(..), MultipleFilesUpload(..))
+import Effect.Time
+import Expect
 import Frontend
+import GameLogic
+import Ladder
+import Names
+import Rating
+import SeqDict
+import Test exposing (Test, describe, test)
 import Time
-import Types exposing (BackendModel, BackendMsg, FrontendModel, FrontendMsg, ToBackend, ToFrontend)
+import Types exposing (..)
 import Url
 
 
+suite : Test
+suite =
+    describe "Ultimate Morpion"
+        [ describe "Rules" ruleTests
+        , describe "Rating" ratingTests
+        , describe "Names" nameTests
+        , describe "Ladder" ladderTests
+        , describe "Accounts" accountTests
+        , describe "End to end" (List.map Effect.Test.toTest endToEndTests)
+        ]
+
+
+
+-- RULES
+
+
+ruleTests : List Test
+ruleTests =
+    let
+        afterCentre =
+            GameLogic.makeMove emptyPlay { boardIndex = 4, cellIndex = 0 } X
+    in
+    [ test "the move after cell 0 must go to board 0" <|
+        \_ ->
+            ( GameLogic.isValidMove afterCentre 0 4, GameLogic.isValidMove afterCentre 5 4 )
+                |> Expect.equal ( True, False )
+    , test "a filled cell can't be played again" <|
+        \_ ->
+            GameLogic.isValidMove (GameLogic.makeMove emptyPlay { boardIndex = 0, cellIndex = 0 } X) 0 0
+                |> Expect.equal False
+    ]
+
+
+
+-- RATING
+
+
+ratingTests : List Test
+ratingTests =
+    [ test "a newcomer is 1500? and unranked" <|
+        \_ ->
+            ( Rating.label Rating.initial, Rating.tierFor Rating.initial )
+                |> Expect.equal ( "1500?", Rating.Unranked )
+    , test "a first win moves a newcomer by about a hundred points" <|
+        \_ ->
+            let
+                ( winner, loser ) =
+                    Rating.updatePair Rating.initial Rating.initial 1
+            in
+            Expect.all
+                [ \_ -> Expect.greaterThan 1600 winner.value
+                , \_ -> Expect.lessThan 1400 loser.value
+                , \_ -> Expect.lessThan 350 winner.deviation
+                ]
+                ()
+    , test "a draw between equals keeps the value" <|
+        \_ ->
+            Rating.updatePair Rating.initial Rating.initial 0.5
+                |> Tuple.first
+                |> .value
+                |> round
+                |> Expect.equal 1500
+    ]
+
+
+
+-- NAMES
+
+
+nameTests : List Test
+nameTests =
+    [ test "ordinary pseudos are accepted" <|
+        \_ ->
+            List.map Names.isAcceptable [ "Léa", "max_75", "NightOwl", "บีม", "Tom B." ]
+                |> Expect.equal [ True, True, True, True, True ]
+    , test "too short, too long, odd characters and machine words are refused" <|
+        \_ ->
+            List.map Names.isAcceptable [ "ab", "abcdefghijklmnopq", "<script>", "MorpionBot", "admin42", "123" ]
+                |> Expect.equal [ False, False, False, False, False, False ]
+    ]
+
+
+
+-- LADDER (pure backend functions)
+
+
+t0 : Int
+t0 =
+    1764800000000
+
+
+at : Int -> BackendModel -> BackendModel
+at ms model =
+    { model | now = Effect.Time.millisToPosix (t0 + ms) }
+
+
+freshBackend : BackendModel
+freshBackend =
+    Tuple.first Backend.init |> at 0
+
+
+s0 : SessionId
+s0 =
+    Effect.Lamdera.sessionIdFromString "session0"
+
+
+s1 : SessionId
+s1 =
+    Effect.Lamdera.sessionIdFromString "session1"
+
+
+c0 : Effect.Lamdera.ClientId
+c0 =
+    Effect.Lamdera.clientIdFromString "client0"
+
+
+c1 : Effect.Lamdera.ClientId
+c1 =
+    Effect.Lamdera.clientIdFromString "client1"
+
+
+emptyPlay : Play
+emptyPlay =
+    { boards = List.repeat 9 GameLogic.emptySmallBoard
+    , currentPlayer = X
+    , winner = Nothing
+    , gameResult = Nothing
+    , activeBoard = Nothing
+    , lastMove = Nothing
+    }
+
+
+drop : ( BackendModel, Command BackendOnly ToFrontend BackendMsg ) -> BackendModel
+drop =
+    Tuple.first
+
+
+twoConnected : BackendModel
+twoConnected =
+    freshBackend
+        |> Ladder.connected s0 c0
+        |> drop
+        |> Ladder.connected s1 c1
+        |> drop
+
+
+twoInAGame : BackendModel
+twoInAGame =
+    twoConnected
+        |> Ladder.join s0
+        |> drop
+        |> Ladder.join s1
+        |> drop
+
+
+theGame : BackendModel -> Maybe ServerGame
+theGame model =
+    SeqDict.values model.games |> List.head
+
+
+sessionToMove : ServerGame -> SessionId
+sessionToMove game =
+    let
+        seat =
+            if game.play.currentPlayer == X then
+                game.x
+
+            else
+                game.o
+    in
+    if seat.player == GuestKey s0 then
+        s0
+
+    else
+        s1
+
+
+firstLegal : ServerGame -> Maybe Move
+firstLegal game =
+    GameLogic.getAllAvailableMoves game.play
+        |> List.head
+        |> Maybe.map (\( b, c ) -> { boardIndex = b, cellIndex = c })
+
+
+{-| Both humans play their first legal move until the game ends.
+-}
+playOut : Int -> BackendModel -> BackendModel
+playOut guard model =
+    case ( theGame model, guard ) of
+        ( Just game, n ) ->
+            if n > 81 then
+                model
+
+            else
+                case firstLegal game of
+                    Just next ->
+                        playOut (n + 1) (drop (Ladder.move (sessionToMove game) game.id next (at (n * 1000) model)))
+
+                    Nothing ->
+                        model
+
+        ( Nothing, _ ) ->
+            model
+
+
+ladderTests : List Test
+ladderTests =
+    [ test "every connected device gets a guest with a pseudo and 1500?" <|
+        \_ ->
+            Ladder.myProfile s0 twoConnected
+                |> (\me -> ( me.name /= "", Rating.label me.rating, me.signedIn ))
+                |> Expect.equal ( True, "1500?", False )
+    , test "two guests in the queue start a game together" <|
+        \_ ->
+            twoInAGame
+                |> (\model -> ( SeqDict.size model.games, List.length model.queue ))
+                |> Expect.equal ( 1, 0 )
+    , test "a move out of turn is refused" <|
+        \_ ->
+            case theGame twoInAGame of
+                Just game ->
+                    let
+                        wrong =
+                            if sessionToMove game == s0 then
+                                s1
+
+                            else
+                                s0
+                    in
+                    Ladder.move wrong game.id { boardIndex = 4, cellIndex = 4 } twoInAGame
+                        |> drop
+                        |> theGame
+                        |> Maybe.map (.moveHistory >> List.length)
+                        |> Expect.equal (Just 0)
+
+                Nothing ->
+                    Expect.fail "no game"
+    , test "an illegal move is refused" <|
+        \_ ->
+            case theGame twoInAGame of
+                Just game ->
+                    let
+                        afterFirst =
+                            Ladder.move (sessionToMove game) game.id { boardIndex = 4, cellIndex = 0 } twoInAGame |> drop
+                    in
+                    case theGame afterFirst of
+                        Just game2 ->
+                            -- Must play in board 0
+                            Ladder.move (sessionToMove game2) game2.id { boardIndex = 5, cellIndex = 0 } afterFirst
+                                |> drop
+                                |> theGame
+                                |> Maybe.map (.moveHistory >> List.length)
+                                |> Expect.equal (Just 1)
+
+                        Nothing ->
+                            Expect.fail "game vanished"
+
+                Nothing ->
+                    Expect.fail "no game"
+    , test "a played-out game ends and both records and ratings move" <|
+        \_ ->
+            let
+                done =
+                    playOut 0 twoInAGame
+
+                p0 =
+                    Ladder.myProfile s0 done
+
+                p1 =
+                    Ladder.myProfile s1 done
+            in
+            Expect.all
+                [ \_ -> Expect.equal 0 (SeqDict.size done.games)
+                , \_ -> Expect.equal 1 (SeqDict.size done.finishedGames)
+                , \_ -> Expect.equal ( 1, 1 ) ( p0.games, p1.games )
+                , \_ -> Expect.lessThan 350 p0.rating.deviation
+                , \_ -> Expect.equal 1 (p0.wins + p1.wins + p0.draws)
+                ]
+                ()
+    , test "alone in the queue, a bot takes the seat within 11 seconds" <|
+        \_ ->
+            let
+                model =
+                    twoConnected
+                        |> Ladder.tick (Effect.Time.millisToPosix t0)
+                        |> drop
+                        |> Ladder.join s0
+                        |> drop
+                        |> (\m -> Ladder.tick (Effect.Time.millisToPosix (t0 + 11500)) m)
+                        |> drop
+            in
+            case theGame model of
+                Just game ->
+                    ( List.member (GuestKey s0) [ game.x.player, game.o.player ]
+                    , List.any isBot [ game.x.player, game.o.player ]
+                    )
+                        |> Expect.equal ( True, True )
+
+                Nothing ->
+                    Expect.fail "no bot game"
+    , test "a turn not played in time is played by the server, a second one loses" <|
+        \_ ->
+            case theGame twoInAGame of
+                Just game ->
+                    let
+                        first =
+                            Ladder.tick (Effect.Time.millisToPosix (t0 + 31000)) twoInAGame |> drop
+
+                        second =
+                            Ladder.tick (Effect.Time.millisToPosix (t0 + 62000)) first |> drop
+
+                        third =
+                            Ladder.tick (Effect.Time.millisToPosix (t0 + 93000)) second |> drop
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal (Just 1) (theGame first |> Maybe.map (.moveHistory >> List.length))
+                        , \_ -> Expect.equal (Just 2) (theGame second |> Maybe.map (.moveHistory >> List.length))
+                        , \_ ->
+                            SeqDict.get game.id third.finishedGames
+                                |> Maybe.andThen .ending
+                                |> Maybe.map (\ending -> ( ending.reason, ending.winner ))
+                                |> Expect.equal (Just ( ByTimeout, Just O ))
+                        ]
+                        ()
+
+                Nothing ->
+                    Expect.fail "no game"
+    , test "abandoning gives the game to the opponent" <|
+        \_ ->
+            case theGame twoInAGame of
+                Just game ->
+                    Ladder.abandon s0 game.id twoInAGame
+                        |> drop
+                        |> (\model -> SeqDict.get game.id model.finishedGames)
+                        |> Maybe.andThen .ending
+                        |> Maybe.map (\ending -> ( ending.reason, ending.winner == Just (sideOfS0 game) ))
+                        |> Expect.equal (Just ( ByForfeit, False ))
+
+                Nothing ->
+                    Expect.fail "no game"
+    , test "the leaderboard lists settled players and bots, best first" <|
+        \_ ->
+            let
+                board =
+                    Ladder.tick (Effect.Time.millisToPosix t0) twoConnected
+                        |> drop
+                        |> Ladder.leaderboard s0
+
+                values =
+                    List.map (.rating >> .value) board.top
+            in
+            ( List.length board.top > 10, values == List.reverse (List.sort values), board.me )
+                |> Expect.equal ( True, True, Nothing )
+    ]
+
+
+isBot : PlayerKey -> Bool
+isBot key =
+    case key of
+        BotKey _ ->
+            True
+
+        _ ->
+            False
+
+
+sideOfS0 : ServerGame -> PlayerSide
+sideOfS0 game =
+    if game.x.player == GuestKey s0 then
+        X
+
+    else
+        O
+
+
+
+-- ACCOUNTS
+
+
+accountTests : List Test
+accountTests =
+    let
+        registered =
+            Accounts.register s0 "Charlon" "secret1" twoConnected |> drop
+    in
+    [ test "registering keeps the guest's profile under the chosen pseudo" <|
+        \_ ->
+            Ladder.myProfile s0 registered
+                |> (\me -> ( me.name, me.signedIn ))
+                |> Expect.equal ( "Charlon", True )
+    , test "a pseudo can't be taken twice, whatever the case" <|
+        \_ ->
+            Accounts.register s1 "charlon" "secret2" registered
+                |> drop
+                |> Ladder.myProfile s1
+                |> .signedIn
+                |> Expect.equal False
+    , test "logging out makes a new guest, logging back in finds the account" <|
+        \_ ->
+            registered
+                |> Accounts.logout s0
+                |> drop
+                |> (\m -> ( Ladder.myProfile s0 m |> .signedIn, Accounts.login s0 "CHARLON" "secret1" m |> drop |> Ladder.myProfile s0 |> .name ))
+                |> Expect.equal ( False, "Charlon" )
+    , test "a wrong password is refused" <|
+        \_ ->
+            registered
+                |> Accounts.logout s0
+                |> drop
+                |> Accounts.login s0 "Charlon" "wrong-password"
+                |> drop
+                |> Ladder.myProfile s0
+                |> .signedIn
+                |> Expect.equal False
+    , test "an account from before pseudos logs in with its e-mail, and its password gets salted" <|
+        \_ ->
+            let
+                legacy =
+                    { profile =
+                        { name = "Player olduser"
+                        , rating = Rating.initial
+                        , games = 0
+                        , wins = 0
+                        , draws = 0
+                        , losses = 0
+                        , lastSeen = Effect.Time.millisToPosix 0
+                        }
+                    , password = LegacySha256 (Crypto.Hash.sha256 "oldpass")
+                    , legacyEmail = Just "old@example.com"
+                    , sessions = []
+                    }
+
+                model =
+                    { twoConnected | accounts = SeqDict.insert "legacy-1" legacy twoConnected.accounts }
+                        |> Accounts.login s1 "Old@Example.com" "oldpass"
+                        |> drop
+            in
+            ( Ladder.myProfile s1 model |> .name
+            , SeqDict.get "legacy-1" model.accounts
+                |> Maybe.map
+                    (\account ->
+                        case account.password of
+                            Salted _ ->
+                                True
+
+                            LegacySha256 _ ->
+                                False
+                    )
+            )
+                |> Expect.equal ( "Player olduser", Just True )
+    , test "deleting the account turns its devices into guests and frees the pseudo" <|
+        \_ ->
+            registered
+                |> Accounts.delete s0 "secret1"
+                |> drop
+                |> (\m -> ( Ladder.myProfile s0 m |> .signedIn, SeqDict.size m.accounts ))
+                |> Expect.equal ( False, 0 )
+    ]
+
+
+
+-- END TO END
+
+
+unsafeUrl : Url.Url
 unsafeUrl =
-    case Url.fromString "https://my-test.app" of
+    case Url.fromString "https://morpion.lamdera.app" of
         Just url ->
             url
 
@@ -26,38 +502,156 @@ config =
     , backendApp = Backend.app_
     , handleHttpRequest = always NetworkErrorResponse
     , handlePortToJs = always Nothing
-    , handleFileUpload = always CancelFileUpload
-    , handleMultipleFilesUpload = always CancelMultipleFilesUpload
+    , handleFileUpload = always UnhandledFileUpload
+    , handleMultipleFilesUpload = always UnhandledMultiFileUpload
     , domain = unsafeUrl
     }
 
 
-sessionId0 : Effect.Lamdera.SessionId
-sessionId0 =
-    Effect.Lamdera.sessionIdFromString "sessionId0"
+phone : { width : Int, height : Int }
+phone =
+    { width = 390, height = 844 }
 
 
-test : Effect.Test.Instructions ToBackend FrontendMsg FrontendModel ToFrontend BackendMsg BackendModel
-test =
-    Effect.Test.start
-        "A test"
-        (Time.millisToPosix 100)
+checkMe : (MyProfile -> Result String ()) -> FrontendModel -> Result String ()
+checkMe check model =
+    case model.me of
+        Just me ->
+            check me
+
+        Nothing ->
+            Err "no profile yet"
+
+
+endToEndTests : List (Effect.Test.EndToEndTest ToBackend FrontendMsg FrontendModel ToFrontend BackendMsg BackendModel)
+endToEndTests =
+    [ Effect.Test.start "A guest plays online against whoever comes: a bot after a few seconds"
+        (Time.millisToPosix t0)
         config
-        [ Effect.Test.connectFrontend
-            0
-            sessionId0
+        [ Effect.Test.connectFrontend 0
+            s0
             "/"
-            { width = 1000, height = 800 }
+            phone
             (\client ->
-                [ client.click 100 (Dom.id "gameWithFriend")
-                , client.click 100 (Frontend.cellId 4 4)
-                , client.click 100 (Frontend.cellId 4 5)
-                , client.click 100 (Frontend.cellId 5 1)
+                [ client.checkModel 1500
+                    (checkMe
+                        (\me ->
+                            if Rating.label me.rating == "1500?" && me.name /= "" then
+                                Ok ()
+
+                            else
+                                Err "the guest profile is wrong"
+                        )
+                    )
+                , client.click 100 (Dom.id "start-online-game-button")
+                , client.checkModel 13000
+                    (\model ->
+                        case model.frontendGame of
+                            Just (OnlineGame game) ->
+                                if game.opponent.name /= "" && game.me.name /= "" then
+                                    Ok ()
+
+                                else
+                                    Err "names missing"
+
+                            _ ->
+                                Err "no online game after 13 s"
+                    )
+                , client.checkModel 8000
+                    (\model ->
+                        case model.frontendGame of
+                            Just (OnlineGame game) ->
+                                -- Whoever started, the bot has answered or opened by now
+                                if game.currentPlayer == game.selfSide then
+                                    Ok ()
+
+                                else
+                                    Err "still waiting for the bot"
+
+                            _ ->
+                                Err "the game is gone"
+                    )
                 ]
             )
         ]
+    , Effect.Test.start "Two guests play each other and the board is the same on both screens"
+        (Time.millisToPosix t0)
+        config
+        [ Effect.Test.connectFrontend 0
+            s0
+            "/"
+            phone
+            (\client0 ->
+                [ client0.click 1200 (Dom.id "start-online-game-button")
+                , Effect.Test.connectFrontend 0
+                    s1
+                    "/"
+                    phone
+                    (\client1 ->
+                        [ client1.click 1300 (Dom.id "start-online-game-button")
+                        , Effect.Test.checkState 500
+                            (\data ->
+                                let
+                                    games =
+                                        SeqDict.values data.frontends
+                                            |> List.filterMap
+                                                (\model ->
+                                                    case model.frontendGame of
+                                                        Just (OnlineGame game) ->
+                                                            Just game
 
+                                                        _ ->
+                                                            Nothing
+                                                )
+                                in
+                                case games of
+                                    [ a, b ] ->
+                                        if a.id == b.id && a.selfSide /= b.selfSide && a.opponent.name == b.me.name then
+                                            Ok ()
 
-main : Program () (Effect.Test.Model ToBackend FrontendMsg FrontendModel ToFrontend BackendMsg BackendModel) (Effect.Test.Msg ToBackend FrontendMsg FrontendModel ToFrontend BackendMsg BackendModel)
-main =
-    Effect.Test.viewer [ test ]
+                                        else
+                                            Err "the two screens disagree"
+
+                                    _ ->
+                                        Err
+                                            ("expected two players in one game, got "
+                                                ++ String.fromInt (List.length games)
+                                                ++ " at "
+                                                ++ String.fromInt (Time.posixToMillis data.time - t0)
+                                                ++ " ms, backend games "
+                                                ++ String.fromInt (SeqDict.size data.backend.games)
+                                                ++ ", queue "
+                                                ++ String.fromInt (List.length data.backend.queue)
+                                                ++ ", frontends "
+                                                ++ String.fromInt (SeqDict.size data.frontends)
+                                            )
+                            )
+                        ]
+                    )
+                ]
+            )
+        ]
+    , Effect.Test.start "Create an account, log out, log back in"
+        (Time.millisToPosix t0)
+        config
+        [ Effect.Test.connectFrontend 0
+            s0
+            "/"
+            phone
+            (\client ->
+                [ client.click 1500 (Dom.id "profile-chip")
+                , client.input 100 (Dom.id "account-name") "Charlon"
+                , client.input 100 (Dom.id "account-password") "secret1"
+                , client.click 100 (Dom.id "account-submit")
+                , client.checkModel 500 (checkMe (\me -> if me.signedIn && me.name == "Charlon" then Ok () else Err "not registered"))
+                , client.click 100 (Dom.id "logout")
+                , client.checkModel 500 (checkMe (\me -> if not me.signedIn && me.name /= "Charlon" then Ok () else Err "still signed in"))
+                , client.click 100 (Dom.id "tab-login")
+                , client.input 100 (Dom.id "account-name") "charlon"
+                , client.input 100 (Dom.id "account-password") "secret1"
+                , client.click 100 (Dom.id "account-submit")
+                , client.checkModel 500 (checkMe (\me -> if me.signedIn && me.name == "Charlon" then Ok () else Err "not logged back in"))
+                ]
+            )
+        ]
+    ]
