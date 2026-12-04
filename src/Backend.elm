@@ -355,7 +355,9 @@ updateFromFrontend sessionId clientId msg model =
             handleMakeMove sessionId clientId move model
 
         RequestBackendModelToBackend ->
-            ( model, Effect.Lamdera.sendToFrontends sessionId (BackendModelReceivedToFrontend model) )
+            -- The backend model holds every account (email, password hash) and every session id:
+            -- it is not sent to anyone until the admin page sits behind a verified login.
+            ( model, Command.none )
 
         LoginOrSignUpToBackend email password ->
             case Dict.get email model.users of

@@ -123,7 +123,11 @@ init url key =
     , Command.batch
         [ LocalStorage.getLocalStorage
         , startLoadingAnimation
-        , Effect.Lamdera.sendToBackend RequestBackendModelToBackend
+        , if route == AdminRoute then
+            Effect.Lamdera.sendToBackend RequestBackendModelToBackend
+
+          else
+            Command.none
         , Effect.Task.perform GotTime Effect.Time.now
         ]
     )
