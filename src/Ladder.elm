@@ -1,5 +1,8 @@
 module Ladder exposing
     ( abandon
+    , acceptChallenge
+    , cancelChallenge
+    , createChallenge
     , connected
     , disconnected
     , ensureGuest
@@ -317,9 +320,30 @@ connected sessionId clientId model0 =
         model2 =
             touch key model
     in
+    case waitingChallenge key model2 of
+        Just ( code, challenge, accepter ) ->
+            -- A friend opened this player's link while they were away: the game starts now
+            let
+                ( model3, cmd ) =
+                    startChallenge code challenge accepter model2
+            in
+            ( model3, Command.batch [ Effect.Lamdera.sendToFrontend clientId (profileMessage sessionId model3), cmd ] )
+
+        Nothing ->
+            connectedHelp sessionId clientId key model2
+
+
+connectedHelp : SessionId -> ClientId -> PlayerKey -> BackendModel -> ( BackendModel, Cmd )
+connectedHelp sessionId clientId key model2 =
     ( model2
     , Command.batch
         [ Effect.Lamdera.sendToFrontend clientId (profileMessage sessionId model2)
+        , case myChallenge key model2 of
+            Just ( code, _ ) ->
+                Effect.Lamdera.sendToFrontend clientId (ChallengeToFrontend (MyChallenge code))
+
+            Nothing ->
+                Command.none
         , Effect.Lamdera.sendToFrontend clientId (MatchmakingToFrontend (isQueued key model2))
         , case liveGameOf key model2 of
             Just game ->
@@ -482,7 +506,7 @@ matchmake model =
         Just ( a, b ) ->
             let
                 ( model2, cmd ) =
-                    startGame a.player b.player { model | queue = List.filter (\entry -> entry.player /= a.player && entry.player /= b.player) model.queue }
+                    startGame True a.player b.player { model | queue = List.filter (\entry -> entry.player /= a.player && entry.player /= b.player) model.queue }
 
                 ( model3, cmd2 ) =
                     matchmake model2
@@ -525,7 +549,7 @@ fillWithBots model =
                 Just botId ->
                     let
                         ( model4, cmd ) =
-                            startGame entry.player (BotKey botId) model3
+                            startGame True entry.player (BotKey botId) model3
 
                         ( model5, cmd2 ) =
                             fillWithBots model4
@@ -846,8 +870,8 @@ emptyPlay =
     }
 
 
-startGame : PlayerKey -> PlayerKey -> BackendModel -> ( BackendModel, Cmd )
-startGame a b model =
+startGame : Bool -> PlayerKey -> PlayerKey -> BackendModel -> ( BackendModel, Cmd )
+startGame rated a b model =
     let
         ( ( uuid, aIsX ), model2 ) =
             roll (Random.pair UUID.generator (Random.uniform True [ False ])) model
@@ -875,6 +899,7 @@ startGame a b model =
             , startedAt = model.now
             , turnDeadline = Effect.Time.millisToPosix (nowMs model + turnMs)
             , ending = Nothing
+            , rated = rated
             }
 
         model3 =
@@ -922,6 +947,7 @@ toFrontendGame key game =
     , turnDeadline = game.turnDeadline
     , serverNow = game.startedAt
     , opponentAway = False
+    , rated = game.rated
     , ending =
         game.ending
             |> Maybe.map
@@ -1101,7 +1127,11 @@ abandon sessionId gameId model =
                     loser =
                         sideOf key game
                 in
-                finish game (Just (GameLogic.nextPlayer loser)) ByForfeit model
+                if List.length game.moveHistory < abortBefore then
+                    finish game Nothing ByAbort model
+
+                else
+                    finish game (Just (GameLogic.nextPlayer loser)) ByForfeit model
 
             else
                 ( model, Command.none )
@@ -1110,12 +1140,25 @@ abandon sessionId gameId model =
             ( model, Command.none )
 
 
+{-| Leaving a game before this many moves aborts it (as on Lichess, before both
+sides have really played): a misclick on Play costs nothing, and neither does
+the hourly sentinel's game.
+-}
+abortBefore : Int
+abortBefore =
+    4
+
+
 {-| The game is over: both ratings move (Glicko-2, from the ratings at the
-start), records are counted, and both players get the ending.
+start), records are counted, and both players get the ending. An aborted game
+changes neither.
 -}
 finish : ServerGame -> Maybe PlayerSide -> EndReason -> BackendModel -> ( BackendModel, Cmd )
 finish game winner reason model =
     let
+        rated =
+            reason /= ByAbort && game.rated
+
         xScore =
             case winner of
                 Just X ->
@@ -1128,38 +1171,46 @@ finish game winner reason model =
                     0.5
 
         ( xAfter, oAfter ) =
-            Rating.updatePair game.x.ratingBefore game.o.ratingBefore xScore
+            if rated then
+                Rating.updatePair game.x.ratingBefore game.o.ratingBefore xScore
+
+            else
+                ( game.x.ratingBefore, game.o.ratingBefore )
 
         record side after profile =
-            { profile
-                | rating = after
-                , games = profile.games + 1
-                , wins =
-                    profile.wins
-                        + (if winner == Just side then
-                            1
+            if not rated then
+                { profile | lastSeen = model.now }
 
-                           else
-                            0
-                          )
-                , losses =
-                    profile.losses
-                        + (if winner == Just (GameLogic.nextPlayer side) then
-                            1
+            else
+                { profile
+                    | rating = after
+                    , games = profile.games + 1
+                    , wins =
+                        profile.wins
+                            + (if winner == Just side then
+                                1
 
-                           else
-                            0
-                          )
-                , draws =
-                    profile.draws
-                        + (if winner == Nothing then
-                            1
+                               else
+                                0
+                              )
+                    , losses =
+                        profile.losses
+                            + (if winner == Just (GameLogic.nextPlayer side) then
+                                1
 
-                           else
-                            0
-                          )
-                , lastSeen = model.now
-            }
+                               else
+                                0
+                              )
+                    , draws =
+                        profile.draws
+                            + (if winner == Nothing then
+                                1
+
+                               else
+                                0
+                              )
+                    , lastSeen = model.now
+                }
 
         ended =
             { game | ending = Just { winner = winner, reason = reason, xAfter = xAfter, oAfter = oAfter, at = model.now } }
@@ -1207,7 +1258,7 @@ tick now model0 =
         ( model5, reminderCmd ) =
             reminders model4
     in
-    ( prune model5, Command.batch [ matchCmd, botCmd, timerCmd, reminderCmd ] )
+    ( prune model5 |> pruneChallenges, Command.batch [ matchCmd, botCmd, timerCmd, reminderCmd ] )
 
 
 {-| Once a minute: a player away 3, 7 then 14 days gets one reminder each time,
@@ -1401,4 +1452,201 @@ leaderboard sessionId model =
     in
     { top = List.filter (\row -> row.rank <= 100) rows
     , me = mine
+    }
+
+
+
+-- CHALLENGES
+
+
+challengeTtlMs : Int
+challengeTtlMs =
+    24 * 3600 * 1000
+
+
+myChallenge : PlayerKey -> BackendModel -> Maybe ( String, Challenge )
+myChallenge key model =
+    SeqDict.toList model.challenges |> List.Extra.find (\( _, challenge ) -> challenge.from == key)
+
+
+{-| The challenge a friend accepted while its author was away, if that friend is still here and free. -}
+waitingChallenge : PlayerKey -> BackendModel -> Maybe ( String, Challenge, PlayerKey )
+waitingChallenge key model =
+    case myChallenge key model of
+        Just ( code, challenge ) ->
+            case challenge.accepter of
+                Just accepter ->
+                    if isOnline accepter model && not (inLiveGame accepter model) && not (inLiveGame key model) then
+                        Just ( code, challenge, accepter )
+
+                    else
+                        Nothing
+
+                Nothing ->
+                    Nothing
+
+        Nothing ->
+            Nothing
+
+
+codeGenerator : Generator String
+codeGenerator =
+    Random.list 6 (Random.uniform 'A' (String.toList "BCDEFGHJKMNPQRSTUVWXYZ23456789"))
+        |> Random.map String.fromList
+
+
+{-| "Challenge a friend": the player's link, the same one until it is used or cancelled. -}
+createChallenge : SessionId -> BackendModel -> ( BackendModel, Cmd )
+createChallenge sessionId model0 =
+    let
+        model =
+            ensureGuest sessionId model0
+
+        key =
+            keyOf sessionId model
+    in
+    case myChallenge key model of
+        Just ( code, _ ) ->
+            ( model, sendTo key (ChallengeToFrontend (MyChallenge code)) model )
+
+        Nothing ->
+            let
+                ( code, model2 ) =
+                    roll codeGenerator model
+
+                model3 =
+                    { model2
+                        | challenges =
+                            SeqDict.insert code
+                                { from = key, fromName = (profileOf key model2).name, createdAt = model2.now, accepter = Nothing }
+                                model2.challenges
+                    }
+            in
+            if SeqDict.member code model.challenges then
+                createChallenge sessionId model2
+
+            else
+                ( model3, sendTo key (ChallengeToFrontend (MyChallenge code)) model3 )
+
+
+cancelChallenge : SessionId -> BackendModel -> ( BackendModel, Cmd )
+cancelChallenge sessionId model =
+    let
+        key =
+            keyOf sessionId model
+    in
+    case myChallenge key model of
+        Just ( code, challenge ) ->
+            let
+                model2 =
+                    { model | challenges = SeqDict.remove code model.challenges }
+            in
+            ( model2
+            , Command.batch
+                [ sendTo key (ChallengeToFrontend NoChallenge) model2
+                , case challenge.accepter of
+                    Just accepter ->
+                        sendTo accepter (ChallengeToFrontend (ChallengeGone ChallengeExpired)) model2
+
+                    Nothing ->
+                        Command.none
+                ]
+            )
+
+        Nothing ->
+            ( model, sendTo key (ChallengeToFrontend NoChallenge) model )
+
+
+{-| A friend opened the link /d/CODE. -}
+acceptChallenge : SessionId -> String -> BackendModel -> ( BackendModel, Cmd )
+acceptChallenge sessionId rawCode model0 =
+    let
+        model =
+            ensureGuest sessionId model0
+
+        key =
+            keyOf sessionId model
+
+        code =
+            String.toUpper (String.trim rawCode)
+
+        reply view =
+            sendTo key (ChallengeToFrontend view) model
+    in
+    case SeqDict.get code model.challenges of
+        Nothing ->
+            ( model, reply (ChallengeGone ChallengeExpired) )
+
+        Just challenge ->
+            if challenge.from == key then
+                ( model, reply (MyChallenge code) )
+
+            else if inLiveGame key model then
+                -- Already playing: the frontend shows that game (connected sends it)
+                ( model, reply NoChallenge )
+
+            else if inLiveGame challenge.from model then
+                ( model, reply (ChallengeGone ChallengeBusy) )
+
+            else if isOnline challenge.from model then
+                startChallenge code challenge key model
+
+            else
+                let
+                    model2 =
+                        { model | challenges = SeqDict.insert code { challenge | accepter = Just key } model.challenges }
+                in
+                ( model2
+                , Command.batch
+                    [ sendTo key (ChallengeToFrontend (WaitingFor challenge.fromName)) model2
+                    , Push.sendToSessions (sessionsOf challenge.from model2)
+                        (Push.challengeNote (profileOf key model2).name)
+                        model2
+                    ]
+                )
+
+
+startChallenge : String -> Challenge -> PlayerKey -> BackendModel -> ( BackendModel, Cmd )
+startChallenge code challenge accepter model =
+    let
+        model2 =
+            { model
+                | challenges = SeqDict.remove code model.challenges
+                , queue = List.filter (\entry -> entry.player /= challenge.from && entry.player /= accepter) model.queue
+            }
+
+        ( model3, cmd ) =
+            startGame False challenge.from accepter model2
+    in
+    ( model3
+    , Command.batch
+        [ cmd
+        , sendTo challenge.from (ChallengeToFrontend NoChallenge) model3
+        , sendTo accepter (ChallengeToFrontend NoChallenge) model3
+        , sendTo challenge.from (MatchmakingToFrontend False) model3
+        , sendTo accepter (MatchmakingToFrontend False) model3
+        ]
+    )
+
+
+{-| Links expire after a day; a friend who left stops waiting. -}
+pruneChallenges : BackendModel -> BackendModel
+pruneChallenges model =
+    { model
+        | challenges =
+            model.challenges
+                |> SeqDict.filter (\_ challenge -> nowMs model - Effect.Time.posixToMillis challenge.createdAt < challengeTtlMs)
+                |> SeqDict.map
+                    (\_ challenge ->
+                        case challenge.accepter of
+                            Just accepter ->
+                                if isOnline accepter model then
+                                    challenge
+
+                                else
+                                    { challenge | accepter = Nothing }
+
+                            Nothing ->
+                                challenge
+                    )
     }

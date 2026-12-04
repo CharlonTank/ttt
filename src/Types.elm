@@ -129,6 +129,8 @@ type alias FrontendModel =
     , frontendGame : Maybe FrontendGame
     , native : Maybe NativeInfo
     , pushPrompt : Bool
+    , challenge : ChallengeView
+    , linkCopied : Bool
     }
 
 
@@ -155,6 +157,7 @@ type NativeEvent
     | NativeStatus NativeInfo
     | NativePushToken String
     | NativePushOpened String
+    | NativeCopied
     | NativeUnknown
 
 
@@ -218,6 +221,8 @@ type EndReason
     = ByBoard
     | ByForfeit
     | ByTimeout
+      -- Left before the 4th move: no rating change, not counted
+    | ByAbort
 
 
 type alias BackendEnding =
@@ -238,7 +243,33 @@ type alias ServerGame =
     , startedAt : Effect.Time.Posix
     , turnDeadline : Effect.Time.Posix
     , ending : Maybe BackendEnding
+    , rated : Bool
     }
+
+
+{-| A friend challenge: a link /d/CODE that starts an unrated game with
+whoever opens it. When the challenger has left the app, the friend waits
+(accepter) and the challenger gets a notification.
+-}
+type alias Challenge =
+    { from : PlayerKey
+    , fromName : String
+    , createdAt : Effect.Time.Posix
+    , accepter : Maybe PlayerKey
+    }
+
+
+type ChallengeView
+    = NoChallenge
+    | MyChallenge String
+    | JoiningChallenge String
+    | WaitingFor String
+    | ChallengeGone ChallengeProblem
+
+
+type ChallengeProblem
+    = ChallengeExpired
+    | ChallengeBusy
 
 
 type alias PlayerProfile =
@@ -344,6 +375,7 @@ type alias FrontendOnlineGame =
     , serverNow : Effect.Time.Posix
     , opponentAway : Bool
     , ending : Maybe GameEnding
+    , rated : Bool
     }
 
 
@@ -417,6 +449,7 @@ type alias BackendModel =
     , connections : SeqDict SessionId (List ClientId)
     , pushDevices : SeqDict SessionId PushDevice
     , remindersSent : SeqDict PlayerKey Int
+    , challenges : SeqDict String Challenge
     }
 
 
@@ -483,6 +516,10 @@ type FrontendMsg
     | CancelRename
     | NativeEventReceived NativeEvent
     | PushPromptAnswered Bool
+    | CreateChallenge
+    | ShareChallenge String
+    | CancelChallenge
+    | DismissChallenge
 
 
 type FirstPlayer
@@ -516,6 +553,9 @@ type ToBackend
     | RenameToBackend String
     | RequestLeaderboardToBackend
     | RegisterPushToBackend String Language
+    | CreateChallengeToBackend
+    | CancelChallengeToBackend
+    | AcceptChallengeToBackend String
 
 
 type BackendMsg
@@ -535,6 +575,7 @@ type ToFrontend
     | GameToFrontend FrontendOnlineGame
     | AccountResultToFrontend AccountOp (Maybe AccountError)
     | LeaderboardToFrontend Leaderboard
+    | ChallengeToFrontend ChallengeView
 
 
 

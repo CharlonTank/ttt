@@ -74,6 +74,20 @@ type alias Translation =
     , pushPromptBody : String
     , pushPromptYes : String
     , pushPromptLater : String
+    , gameAborted : String
+    , gameAbortedNote : String
+    , challengeFriend : String
+    , challengeTitle : String
+    , challengeExplain : String
+    , challengeShare : String
+    , challengeCopied : String
+    , challengeJoining : String
+    , challengeWaiting : String
+    , challengeExpired : String
+    , challengeBusy : String
+    , challengeAgain : String
+    , challengeShareText : String
+    , casualGame : String
     , errorNameTaken : String
     , errorBadName : String
     , errorBadPassword : String
@@ -181,6 +195,20 @@ translations lang =
             , pushPromptBody = "Une notification quand c'est ton tour et que ton adversaire t'attend, et de temps en temps pour défendre ton classement. Rien d'autre."
             , pushPromptYes = "Oui"
             , pushPromptLater = "Plus tard"
+            , gameAborted = "Partie annulée"
+            , gameAbortedNote = "Abandon avant le 4e coup : rien ne change au classement."
+            , challengeFriend = "Défier un ami"
+            , challengeTitle = "Défie un ami"
+            , challengeExplain = "Envoie-lui ce lien : la partie commence dès qu'il l'ouvre. Partie amicale, sans classement."
+            , challengeShare = "Partager le lien"
+            , challengeCopied = "Lien copié !"
+            , challengeJoining = "Connexion à la partie…"
+            , challengeWaiting = "On l'a prévenu : la partie commence dès qu'il revient dans le jeu."
+            , challengeExpired = "Ce défi n'est plus valable. Demande un nouveau lien à ton ami."
+            , challengeBusy = "Ton ami est en pleine partie. Réessaie dans un moment."
+            , challengeAgain = "Nouveau défi"
+            , challengeShareText = "Viens jouer à Ultimate Morpion contre moi !"
+            , casualGame = "Partie amicale, sans classement"
             , errorNameTaken = "Ce pseudo est déjà pris"
             , errorBadName = "Pseudo de 3 à 16 caractères : lettres, chiffres, espace, . - _"
             , errorBadPassword = "Mot de passe de 6 caractères minimum"
@@ -284,6 +312,20 @@ translations lang =
             , pushPromptBody = "A notification when it's your turn and your opponent is waiting, and now and then to defend your rating. Nothing else."
             , pushPromptYes = "Yes"
             , pushPromptLater = "Not now"
+            , gameAborted = "Game aborted"
+            , gameAbortedNote = "Left before the 4th move: no rating change."
+            , challengeFriend = "Challenge a friend"
+            , challengeTitle = "Challenge a friend"
+            , challengeExplain = "Send them this link: the game starts as soon as they open it. A friendly game, unrated."
+            , challengeShare = "Share the link"
+            , challengeCopied = "Link copied!"
+            , challengeJoining = "Joining the game…"
+            , challengeWaiting = "We told them: the game starts as soon as they're back in the game."
+            , challengeExpired = "This challenge is no longer valid. Ask your friend for a new link."
+            , challengeBusy = "Your friend is in a game right now. Try again in a moment."
+            , challengeAgain = "New challenge"
+            , challengeShareText = "Come and play Ultimate Morpion against me!"
+            , casualGame = "Friendly game, unrated"
             , errorNameTaken = "This name is already taken"
             , errorBadName = "3 to 16 characters: letters, digits, space, . - _"
             , errorBadPassword = "Password needs at least 6 characters"

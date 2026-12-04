@@ -1,0 +1,9 @@
+{
+  "name": "morpion-sentinelle",
+  "private": true,
+  "type": "module",
+  "description": "Plays with finger taps on https://morpion.lamdera.app every hour (see sentinelle.mjs)",
+  "dependencies": {
+    "playwright": "1.57.0"
+  }
+}

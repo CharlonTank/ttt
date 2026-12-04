@@ -36,7 +36,43 @@ exports.init = async function (app) {
     }
   }
 
+  // The app's share sheet, else the browser's, else the clipboard
+  async function share(msg) {
+    const data = { title: msg.title, text: msg.text, url: msg.url };
+    if (isNative) {
+      try {
+        await cap.nativePromise('Share', 'share', { ...data, dialogTitle: msg.title });
+        return;
+      } catch (e) {
+        if (/cancel/i.test(String((e && e.message) || e))) return;
+      }
+    }
+    if (navigator.share) {
+      try {
+        await navigator.share(data);
+        return;
+      } catch (e) {
+        if (e && e.name === 'AbortError') return;
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(msg.url);
+    } catch (e) {
+      const area = document.createElement('textarea');
+      area.value = msg.url;
+      document.body.appendChild(area);
+      area.select();
+      document.execCommand('copy');
+      area.remove();
+    }
+    send({ kind: 'copied' });
+  }
+
   app.ports.nativeOut_.subscribe(async (msg) => {
+    if (msg.kind === 'share') {
+      share(msg);
+      return;
+    }
     if (!isNative) {
       if (msg.kind === 'status') send({ kind: 'web' });
       return;

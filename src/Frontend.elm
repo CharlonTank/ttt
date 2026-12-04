@@ -107,10 +107,21 @@ init url key =
             , frontendGame = Nothing
             , native = Nothing
             , pushPrompt = False
+            , challenge =
+                case challengeCode of
+                    Just code ->
+                        JoiningChallenge code
+
+                    Nothing ->
+                        NoChallenge
+            , linkCopied = False
             }
 
         route =
             routeFromUrl url
+
+        challengeCode =
+            challengeCodeFromUrl url
     in
     ( initModel
     , Command.batch
@@ -118,6 +129,15 @@ init url key =
         , startLoadingAnimation
         , Effect.Lamdera.sendToBackend HelloToBackend
         , Native.requestStatus
+        , case challengeCode of
+            Just code ->
+                Command.batch
+                    [ Effect.Lamdera.sendToBackend (AcceptChallengeToBackend code)
+                    , Nav.replaceUrl key "/"
+                    ]
+
+            Nothing ->
+                Command.none
         , if route == AdminRoute then
             Effect.Lamdera.sendToBackend RequestBackendModelToBackend
 
@@ -145,6 +165,26 @@ routeFromUrl url =
 
         _ ->
             HomeRoute
+
+
+{-| A friend's challenge link: /d/CODE -}
+challengeCodeFromUrl : Url.Url -> Maybe String
+challengeCodeFromUrl url =
+    case String.split "/" url.path of
+        [ "", "d", code ] ->
+            if String.length code >= 4 && String.length code <= 12 then
+                Just code
+
+            else
+                Nothing
+
+        _ ->
+            Nothing
+
+
+challengeLink : String -> String
+challengeLink code =
+    "https://morpion.lamdera.app/d/" ++ code
 
 
 startLoadingAnimation : Command FrontendOnly ToBackend FrontendMsg
@@ -749,6 +789,58 @@ update msg ({ localStorage } as model) =
                 Nothing ->
                     ( model, Command.none )
 
+        CreateChallenge ->
+            let
+                -- From the end of a friendly game ("New challenge"): back to the home screen, where it shows
+                leavingFinishedGame =
+                    case model.frontendGame of
+                        Just (OnlineGame game) ->
+                            game.ending /= Nothing
+
+                        _ ->
+                            False
+            in
+            ( { model
+                | challenge = MyChallenge ""
+                , linkCopied = False
+                , route =
+                    if leavingFinishedGame then
+                        HomeRoute
+
+                    else
+                        model.route
+                , frontendGame =
+                    if leavingFinishedGame then
+                        Nothing
+
+                    else
+                        model.frontendGame
+              }
+            , Command.batch
+                [ Effect.Lamdera.sendToBackend CreateChallengeToBackend
+                , if leavingFinishedGame then
+                    Nav.pushUrl model.key "/"
+
+                  else
+                    Command.none
+                ]
+            )
+
+        ShareChallenge code ->
+            ( model
+            , Native.share
+                { title = "Ultimate Morpion"
+                , text = model.localStorage.language |> translations |> .challengeShareText
+                , url = challengeLink code
+                }
+            )
+
+        CancelChallenge ->
+            ( { model | challenge = NoChallenge }, Effect.Lamdera.sendToBackend CancelChallengeToBackend )
+
+        DismissChallenge ->
+            ( { model | challenge = NoChallenge }, Command.none )
+
         NativeEventReceived event ->
             case event of
                 NativeStatus info ->
@@ -756,6 +848,9 @@ update msg ({ localStorage } as model) =
 
                 NativePushToken token ->
                     ( model, Effect.Lamdera.sendToBackend (RegisterPushToBackend token model.localStorage.language) )
+
+                NativeCopied ->
+                    ( { model | linkCopied = True }, Command.none )
 
                 _ ->
                     ( model, Command.none )
@@ -954,6 +1049,12 @@ updateFromBackend msg model =
 
                     -- A game just ended: back on the home screen, the app may offer notifications (shouldOfferPush)
                     , pushPrompt = model.pushPrompt || justEnded
+                    , challenge =
+                        if isNew then
+                            NoChallenge
+
+                        else
+                            model.challenge
                   }
                 , Command.batch
                     [ sound
@@ -965,6 +1066,9 @@ updateFromBackend msg model =
                         Command.none
                     ]
                 )
+
+        ChallengeToFrontend challenge ->
+            ( { model | challenge = challenge }, Command.none )
 
         AccountResultToFrontend op maybeError ->
             let
@@ -1205,7 +1309,7 @@ view model =
                     ++ Debugger.view userConfig model
                     ++ [ case model.frontendGame of
                             Just (OnlineGame onlineGame) ->
-                                onlineGame.ending |> Maybe.map (viewOnlineResultModal userConfig model) |> Maybe.withDefault (text "")
+                                onlineGame.ending |> Maybe.map (viewOnlineResultModal userConfig model onlineGame.rated) |> Maybe.withDefault (text "")
 
                             Just (OfflineGame offlineGame) ->
                                 offlineGame.gameResult |> Maybe.map (viewGameResultModal userConfig) |> Maybe.withDefault (text "")
@@ -1324,10 +1428,14 @@ viewHome ({ t, c } as userConfig) model =
                 , viewGameButton userConfig (Dom.id "gameWithBot") t.playWithBot StartGameWithBot
                 , viewGameButton userConfig (Dom.id "leaderboard") t.leaderboardTitle NavigateToLeaderboard
                 , viewGameButton userConfig (Dom.id "toggleRules") t.rulesTitle ToggleRulesModal
+                , viewGameButton userConfig (Dom.id "challenge-friend") t.challengeFriend CreateChallenge
                 , viewGameButton userConfig (Dom.id "gameWithFriend") t.playWithFriend StartGameWithFriend
                 ]
         , if model.rulesModalVisible then
             viewRulesModal userConfig model
+
+          else if model.challenge /= NoChallenge then
+            viewChallenge userConfig model
 
           else if model.pushPrompt && shouldOfferPush model && model.route == HomeRoute && not model.inMatchmaking then
             viewPushPrompt userConfig
@@ -1352,6 +1460,78 @@ shouldOfferPush model =
 
         _ ->
             False
+
+
+viewChallenge : UserConfig -> FrontendModel -> Html FrontendMsg
+viewChallenge ({ t, c } as userConfig) model =
+    let
+        card content =
+            div Modal.overlay
+                [ div (Modal.container c ++ [ Dom.idToAttribute (Dom.id "challenge") ]) content ]
+
+        closeButton msg label idName =
+            button (Button.secondary userConfig ++ [ onClick msg, Dom.idToAttribute (Dom.id idName) ]) [ text label ]
+    in
+    case model.challenge of
+        MyChallenge "" ->
+            card [ T.h2 c t.challengeTitle, T.text c t.challengeJoining ]
+
+        MyChallenge code ->
+            card
+                [ T.h2 c t.challengeTitle
+                , T.text c t.challengeExplain
+                , div
+                    [ style "margin" "14px 0"
+                    , style "padding" "10px"
+                    , style "border-radius" "10px"
+                    , style "border" ("2px dashed " ++ c.border)
+                    , style "font-size" "0.7em"
+                    , style "word-break" "break-all"
+                    , style "user-select" "all"
+                    , Dom.idToAttribute (Dom.id "challenge-link")
+                    ]
+                    [ text (challengeLink code) ]
+                , div [ style "display" "flex", style "flex-direction" "column", style "gap" "10px" ]
+                    [ button
+                        (Button.primary userConfig ++ [ onClick (ShareChallenge code), Dom.idToAttribute (Dom.id "challenge-share") ])
+                        [ text
+                            (if model.linkCopied then
+                                t.challengeCopied
+
+                             else
+                                t.challengeShare
+                            )
+                        ]
+                    , closeButton CancelChallenge t.cancelAbandon "challenge-cancel"
+                    ]
+                ]
+
+        JoiningChallenge _ ->
+            card [ T.h2 c t.challengeFriend, T.text c t.challengeJoining ]
+
+        WaitingFor name ->
+            card
+                [ T.h2 c name
+                , T.text c t.challengeWaiting
+                , closeButton DismissChallenge t.cancelAbandon "challenge-dismiss"
+                ]
+
+        ChallengeGone problem ->
+            card
+                [ T.h2 c t.challengeFriend
+                , T.text c
+                    (case problem of
+                        ChallengeExpired ->
+                            t.challengeExpired
+
+                        ChallengeBusy ->
+                            t.challengeBusy
+                    )
+                , closeButton DismissChallenge t.close "challenge-dismiss"
+                ]
+
+        NoChallenge ->
+            text ""
 
 
 viewPushPrompt : UserConfig -> Html FrontendMsg
@@ -1540,6 +1720,7 @@ viewGame ({ t, c } as userConfig) model frontendGame mode =
                                     , style "cursor" "pointer"
                                     , style "transition" "all 0.2s ease"
                                     , onClick (ConfirmAbandon frontendGame)
+                                    , Dom.idToAttribute (Dom.id "forfeit-confirm")
                                     ]
                                     [ text t.confirmAbandon ]
                                 , button
@@ -1572,6 +1753,7 @@ viewGame ({ t, c } as userConfig) model frontendGame mode =
                                 , style "margin-bottom" "10px"
                                 , style "width" "100%"
                                 , onClick ShowAbandonConfirm
+                                , Dom.idToAttribute (Dom.id "forfeit-button")
                                 ]
                                 [ text t.abandon ]
                         ]
@@ -1595,6 +1777,7 @@ viewGame ({ t, c } as userConfig) model frontendGame mode =
                                 , style "cursor" "pointer"
                                 , style "transition" "all 0.2s ease"
                                 , onClick (ConfirmAbandon frontendGame)
+                                , Dom.idToAttribute (Dom.id "forfeit-confirm")
                                 ]
                                 [ text t.confirmAbandon ]
                             , button
@@ -1627,6 +1810,7 @@ viewGame ({ t, c } as userConfig) model frontendGame mode =
                             , style "margin-bottom" "10px"
                             , style "width" "100%"
                             , onClick ShowAbandonConfirm
+                            , Dom.idToAttribute (Dom.id "forfeit-button")
                             ]
                             [ text t.abandon ]
 
@@ -1823,6 +2007,22 @@ viewDifficultyButton ({ t, c } as userConfig) model label difficulty =
         , style "transition" "all 0.2s ease"
         , style "width" "100%"
         , onClick (SelectBotDifficulty difficulty)
+        , Dom.idToAttribute
+            (Dom.id
+                (case difficulty of
+                    Easy ->
+                        "difficulty-easy"
+
+                    Medium ->
+                        "difficulty-medium"
+
+                    Hard ->
+                        "difficulty-hard"
+
+                    Elite ->
+                        "difficulty-elite"
+                )
+            )
         ]
         [ text label ]
 
@@ -2656,8 +2856,8 @@ tierEmoji tier =
             "👑"
 
 
-viewOnlineResultModal : UserConfig -> FrontendModel -> GameEnding -> Html FrontendMsg
-viewOnlineResultModal ({ t, c } as userConfig) model ending =
+viewOnlineResultModal : UserConfig -> FrontendModel -> Bool -> GameEnding -> Html FrontendMsg
+viewOnlineResultModal ({ t, c } as userConfig) model rated ending =
     let
         delta =
             round ending.ratingAfter.value - round ending.ratingBefore.value
@@ -2696,17 +2896,23 @@ viewOnlineResultModal ({ t, c } as userConfig) model ending =
         [ div
             (Modal.container c ++ [ Dom.idToAttribute (Dom.id "online-result") ])
             [ T.h2 c
-                (case ending.result of
-                    Won ->
+                (case ( ending.reason, ending.result ) of
+                    ( ByAbort, _ ) ->
+                        t.gameAborted
+
+                    ( _, Won ) ->
                         t.youWon
 
-                    Lost ->
+                    ( _, Lost ) ->
                         t.youLost
 
-                    Draw ->
+                    ( _, Draw ) ->
                         t.draw
                 )
             , case ( ending.reason, ending.result ) of
+                ( ByAbort, _ ) ->
+                    T.text c t.gameAbortedNote
+
                 ( ByForfeit, Won ) ->
                     T.text c t.opponentResigned
 
@@ -2718,7 +2924,11 @@ viewOnlineResultModal ({ t, c } as userConfig) model ending =
 
                 _ ->
                     text ""
-            , div
+            , if not rated then
+                div [ style "margin" "16px 0", style "font-size" "0.7em", style "opacity" "0.8" ] [ text t.casualGame ]
+
+              else
+              div
                 [ style "margin" "16px 0"
                 , style "font-size" "0.9em"
                 , style "display" "flex"
@@ -2752,7 +2962,10 @@ viewOnlineResultModal ({ t, c } as userConfig) model ending =
                         )
                     ]
                 ]
-            , if tierRank tierAfter > tierRank tierBefore then
+            , if not rated then
+                text ""
+
+              else if tierRank tierAfter > tierRank tierBefore then
                 div [ style "margin-bottom" "16px", style "animation" "pulse 1.2s infinite" ]
                     [ text (tierEmoji tierAfter ++ " " ++ t.promoted ++ " " ++ tierName t tierAfter) ]
 
@@ -2763,13 +2976,23 @@ viewOnlineResultModal ({ t, c } as userConfig) model ending =
               else
                 text ""
             , div [ style "display" "flex", style "flex-direction" "column", style "gap" "10px" ]
-                [ button
-                    (Button.primary userConfig
-                        ++ [ onClick StartOnlineGame
-                           , Dom.idToAttribute (Dom.id "play-again-button")
-                           ]
-                    )
-                    [ text t.playAgain ]
+                [ if rated then
+                    button
+                        (Button.primary userConfig
+                            ++ [ onClick StartOnlineGame
+                               , Dom.idToAttribute (Dom.id "play-again-button")
+                               ]
+                        )
+                        [ text t.playAgain ]
+
+                  else
+                    button
+                        (Button.primary userConfig
+                            ++ [ onClick CreateChallenge
+                               , Dom.idToAttribute (Dom.id "challenge-again-button")
+                               ]
+                        )
+                        [ text t.challengeAgain ]
                 , button
                     (Button.secondary userConfig
                         ++ [ onClick ReturnToMenu

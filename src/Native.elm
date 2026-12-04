@@ -1,4 +1,4 @@
-port module Native exposing (askPermission, haptic, notNow, requestStatus, subscription)
+port module Native exposing (askPermission, haptic, notNow, requestStatus, share, subscription)
 
 {-| The iPhone and Android app (Capacitor, capacitor/) loads this site in a web
 view and adds `window.Capacitor`. elm-pkg-js/native.js talks to its plugins:
@@ -49,6 +49,14 @@ haptic style =
     out "haptic" [ ( "style", E.string style ) ]
 
 
+{-| The share sheet (the app's, or the browser's); without one the link is
+copied, answered by NativeCopied.
+-}
+share : { title : String, text : String, url : String } -> Command FrontendOnly toMsg msg
+share { title, text, url } =
+    out "share" [ ( "title", E.string title ), ( "text", E.string text ), ( "url", E.string url ) ]
+
+
 subscription : (NativeEvent -> msg) -> Subscription FrontendOnly msg
 subscription toMsg =
     Subscription.fromJs "nativeIn_"
@@ -75,6 +83,9 @@ decoder =
 
                     "pushToken" ->
                         D.map NativePushToken (D.field "token" D.string)
+
+                    "copied" ->
+                        D.succeed NativeCopied
 
                     "pushOpened" ->
                         D.map NativePushOpened (D.oneOf [ D.field "what" D.string, D.succeed "" ])

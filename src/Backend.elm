@@ -53,6 +53,7 @@ init =
       , connections = SeqDict.empty
       , pushDevices = SeqDict.empty
       , remindersSent = SeqDict.empty
+      , challenges = SeqDict.empty
       }
     , Command.none
     )
@@ -135,3 +136,12 @@ updateFromFrontend sessionId clientId msg model =
 
         RegisterPushToBackend token language ->
             ( Push.register sessionId token language model, Command.none )
+
+        CreateChallengeToBackend ->
+            Ladder.createChallenge sessionId model
+
+        CancelChallengeToBackend ->
+            Ladder.cancelChallenge sessionId model
+
+        AcceptChallengeToBackend code ->
+            Ladder.acceptChallenge sessionId code model

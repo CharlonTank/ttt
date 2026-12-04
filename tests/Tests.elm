@@ -33,6 +33,7 @@ suite =
         , describe "Ladder" ladderTests
         , describe "Accounts" accountTests
         , describe "Notifications" pushTests
+        , describe "Friend challenges" challengeTests
         , describe "End to end" (List.map Effect.Test.toTest endToEndTests)
         ]
 
@@ -352,11 +353,29 @@ ladderTests =
 
                 Nothing ->
                     Expect.fail "no game"
-    , test "abandoning gives the game to the opponent" <|
+    , test "abandoning before the 4th move aborts the game: no rating change, not counted" <|
         \_ ->
             case theGame twoInAGame of
                 Just game ->
-                    Ladder.abandon s0 game.id twoInAGame
+                    let
+                        after =
+                            Ladder.abandon s0 game.id twoInAGame |> drop
+
+                        me =
+                            Ladder.myProfile s0 after
+                    in
+                    ( SeqDict.get game.id after.finishedGames |> Maybe.andThen .ending |> Maybe.map (\ending -> ( ending.reason, ending.winner ))
+                    , ( me.games, me.rating == Rating.initial )
+                    )
+                        |> Expect.equal ( Just ( ByAbort, Nothing ), ( 0, True ) )
+
+                Nothing ->
+                    Expect.fail "no game"
+    , test "abandoning later gives the game to the opponent" <|
+        \_ ->
+            case theGame (playOut 78 twoInAGame) of
+                Just game ->
+                    Ladder.abandon s0 game.id (playOut 78 twoInAGame)
                         |> drop
                         |> (\model -> SeqDict.get game.id model.finishedGames)
                         |> Maybe.andThen .ending
@@ -521,6 +540,62 @@ pushTests =
                 , "A few more games and your rating becomes official."
                 , "Bow a joué, tu as 30 secondes."
                 ]
+    ]
+
+
+challenged : BackendModel
+challenged =
+    twoConnected |> Ladder.createChallenge s0 |> drop
+
+
+codeOf : BackendModel -> String
+codeOf model =
+    SeqDict.keys model.challenges |> List.head |> Maybe.withDefault ""
+
+
+challengeTests : List Test
+challengeTests =
+    [ test "the link starts an unrated game with whoever opens it" <|
+        \_ ->
+            let
+                started =
+                    challenged |> Ladder.acceptChallenge s1 (String.toLower (codeOf challenged)) |> drop
+
+                done =
+                    playOut 0 started
+
+                profiles =
+                    [ Ladder.myProfile s0 done, Ladder.myProfile s1 done ] |> List.map (\p -> ( p.games, p.rating == Rating.initial ))
+            in
+            Expect.equal
+                ( ( String.length (codeOf challenged), theGame started |> Maybe.map .rated, SeqDict.size started.challenges )
+                , ( SeqDict.size done.finishedGames, profiles )
+                )
+                ( ( 6, Just False, 0 ), ( 1, [ ( 0, True ), ( 0, True ) ] ) )
+    , test "opening your own link keeps it open; an unknown code starts nothing" <|
+        \_ ->
+            Expect.equal
+                ( challenged |> Ladder.acceptChallenge s0 (codeOf challenged) |> drop |> .challenges |> SeqDict.size
+                , challenged |> Ladder.acceptChallenge s1 "ZZZZZZ" |> drop |> theGame
+                , challenged |> Ladder.createChallenge s0 |> drop |> codeOf
+                )
+                ( 1, Nothing, codeOf challenged )
+    , test "when the challenger has left, the friend waits and the game starts on their return" <|
+        \_ ->
+            let
+                waiting =
+                    challenged
+                        |> Ladder.disconnected s0 c0
+                        |> drop
+                        |> Ladder.acceptChallenge s1 (codeOf challenged)
+                        |> drop
+
+                back =
+                    waiting |> Ladder.connected s0 c0 |> drop
+            in
+            Expect.equal
+                ( theGame waiting, SeqDict.values waiting.challenges |> List.map .accepter, theGame back |> Maybe.map .rated )
+                ( Nothing, [ Just (GuestKey s1) ], Just False )
     ]
 
 

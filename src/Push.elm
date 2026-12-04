@@ -1,4 +1,4 @@
-module Push exposing (Note, answered, forgetVisit, register, reminderNote, sendToSessions, turnNote)
+module Push exposing (Note, answered, challengeNote, forgetVisit, register, reminderNote, sendToSessions, turnNote)
 
 {-| Notifications on the phones of the iPhone app. A device that allowed them
 sends its APNs token (RegisterPushToBackend); the backend posts each note to
@@ -132,6 +132,21 @@ turnNote gameKey opponent language =
                     ( "Your move!", opponent ++ " played, you have 30 seconds." )
     in
     { kind = "turn", title = title, body = body, collapse = "turn-" ++ gameKey, ttlS = 30, priority = 10 }
+
+
+{-| A friend opened the player's challenge link while the player was away: they wait. -}
+challengeNote : String -> Language -> Note
+challengeNote friend language =
+    let
+        ( title, body ) =
+            case language of
+                FR ->
+                    ( "Défi accepté !", friend ++ " t'attend pour jouer, viens vite." )
+
+                EN ->
+                    ( "Challenge accepted!", friend ++ " is waiting for you, come and play." )
+    in
+    { kind = "challenge", title = title, body = body, collapse = "challenge", ttlS = 600, priority = 10 }
 
 
 {-| The reminders after 3, 7 and 14 days away (step 1, 2, 3). -}
