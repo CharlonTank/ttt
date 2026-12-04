@@ -1,0 +1,15 @@
+// The notification relay of Ultimate Morpion: the Lamdera backend can neither sign an ES256 JWT nor speak HTTP/2,
+// which Apple's push service (APNs) requires, so it posts each notification here. See src/index.ts.
+//
+//   cd push && npx wrangler deploy
+//   npx wrangler secret put APNS_KEY       # the team's APNs key (.p8 text)
+//   npx wrangler secret put APNS_KEY_ID    # its key id
+//   npx wrangler secret put PUSH_SECRET    # shared with the Lamdera backend (Env.pushSecret, dashboard > Config)
+{
+  "name": "morpion-push",
+  "account_id": "4264086f989cabc42c0338c3ff9e1eb0",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "observability": { "enabled": true }
+}

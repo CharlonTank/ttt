@@ -8,6 +8,7 @@ import Effect.Subscription as Subscription exposing (Subscription)
 import Effect.Time
 import Lamdera
 import Ladder
+import Push
 import Random
 import SeqDict
 import Types exposing (..)
@@ -50,6 +51,8 @@ init =
       , games = SeqDict.empty
       , finishedGames = SeqDict.empty
       , connections = SeqDict.empty
+      , pushDevices = SeqDict.empty
+      , remindersSent = SeqDict.empty
       }
     , Command.none
     )
@@ -62,7 +65,7 @@ update msg model =
             ( model, Command.none )
 
         ClientConnected sessionId clientId ->
-            Ladder.connected sessionId clientId model
+            Ladder.connected sessionId clientId (Push.forgetVisit (Ladder.keyOf sessionId model) model)
 
         ClientDisconnected sessionId clientId ->
             Ladder.disconnected sessionId clientId model
@@ -72,6 +75,9 @@ update msg model =
 
         BotMoveDue gameId moveCount ->
             Ladder.botMoveDue gameId moveCount model
+
+        PushAnswered sessionId token result ->
+            ( Push.answered sessionId token result model, Command.none )
 
 
 updateFromFrontend : SessionId -> ClientId -> ToBackend -> BackendModel -> ( BackendModel, Command BackendOnly ToFrontend BackendMsg )
@@ -83,7 +89,7 @@ updateFromFrontend sessionId clientId msg model =
         HelloToBackend ->
             -- Sent by every page load: profile, queue and game state, even when the
             -- websocket was kept across a deploy and no ClientConnected came
-            Ladder.connected sessionId clientId model
+            Ladder.connected sessionId clientId (Push.forgetVisit (Ladder.keyOf sessionId model) model)
 
         RequestBackendModelToBackend ->
             -- The backend model holds every account and every session id: it is not
@@ -126,3 +132,6 @@ updateFromFrontend sessionId clientId msg model =
 
         RequestLeaderboardToBackend ->
             ( model, Effect.Lamdera.sendToFrontend clientId (LeaderboardToFrontend (Ladder.leaderboard sessionId model)) )
+
+        RegisterPushToBackend token language ->
+            ( Push.register sessionId token language model, Command.none )

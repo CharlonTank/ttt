@@ -1,0 +1,208 @@
+module Push exposing (Note, answered, forgetVisit, register, reminderNote, sendToSessions, turnNote)
+
+{-| Notifications on the phones of the iPhone app. A device that allowed them
+sends its APNs token (RegisterPushToBackend); the backend posts each note to
+the relay (push/, a Cloudflare Worker that signs for Apple and speaks HTTP/2,
+which Lamdera can't), and forgets a token Apple calls dead.
+
+The relay's shared secret is `Env.pushSecret`: empty in `lamdera live` (nothing
+is sent), set in the dashboard's Config for production.
+
+-}
+
+import Duration
+import Effect.Command as Command exposing (BackendOnly, Command)
+import Effect.Http
+import Effect.Lamdera exposing (SessionId)
+import Env
+import I18n exposing (Language(..))
+import Json.Decode as D
+import Json.Encode as E
+import Rating
+import SeqDict
+import Types exposing (..)
+
+
+type alias Cmd =
+    Command BackendOnly ToFrontend BackendMsg
+
+
+type alias Note =
+    { kind : String
+    , title : String
+    , body : String
+    , collapse : String
+    , ttlS : Int
+    , priority : Int
+    }
+
+
+relay : String
+relay =
+    "https://morpion-push.charlontank.workers.dev/send"
+
+
+{-| A device's token, moved to this session if another one had it. -}
+register : SessionId -> String -> Language -> BackendModel -> BackendModel
+register sessionId token language model =
+    if String.length token >= 32 && String.length token <= 200 && String.all Char.isHexDigit token then
+        { model
+            | pushDevices =
+                model.pushDevices
+                    |> SeqDict.filter (\other device -> other == sessionId || device.token /= token)
+                    |> SeqDict.insert sessionId { token = token, env = "prod", language = language, addedAt = model.now }
+        }
+
+    else
+        model
+
+
+{-| The player came back: the reminders start over from this visit. -}
+forgetVisit : PlayerKey -> BackendModel -> BackendModel
+forgetVisit key model =
+    { model | remindersSent = SeqDict.remove key model.remindersSent }
+
+
+sendToSessions : List SessionId -> (Language -> Note) -> BackendModel -> Cmd
+sendToSessions sessions note model =
+    sessions
+        |> List.filterMap (\sessionId -> SeqDict.get sessionId model.pushDevices |> Maybe.map (Tuple.pair sessionId))
+        |> List.map (\( sessionId, device ) -> send sessionId device (note device.language))
+        |> Command.batch
+
+
+send : SessionId -> PushDevice -> Note -> Cmd
+send sessionId device note =
+    if String.isEmpty Env.pushSecret then
+        Command.none
+
+    else
+        Effect.Http.request
+            { method = "POST"
+            , headers = [ Effect.Http.header "authorization" ("Bearer " ++ Env.pushSecret) ]
+            , url = relay
+            , body =
+                Effect.Http.jsonBody
+                    (E.object
+                        [ ( "token", E.string device.token )
+                        , ( "env", E.string device.env )
+                        , ( "kind", E.string note.kind )
+                        , ( "title", E.string note.title )
+                        , ( "body", E.string note.body )
+                        , ( "collapse", E.string note.collapse )
+                        , ( "ttl_s", E.int note.ttlS )
+                        , ( "priority", E.int note.priority )
+                        ]
+                    )
+            , expect = Effect.Http.expectJson (Result.toMaybe >> PushAnswered sessionId device.token) (D.field "result" D.string)
+            , timeout = Just (Duration.seconds 20)
+            , tracker = Nothing
+            }
+
+
+{-| "dead": the app was removed or the token replaced; Apple will never take it again. -}
+answered : SessionId -> String -> Maybe String -> BackendModel -> BackendModel
+answered sessionId token result model =
+    case ( result, SeqDict.get sessionId model.pushDevices ) of
+        ( Just "dead", Just device ) ->
+            if device.token == token then
+                { model | pushDevices = SeqDict.remove sessionId model.pushDevices }
+
+            else
+                model
+
+        _ ->
+            model
+
+
+
+-- NOTES
+
+
+{-| The opponent played while the player is away from the game (app closed or in the background). -}
+turnNote : String -> String -> Language -> Note
+turnNote gameKey opponent language =
+    let
+        ( title, body ) =
+            case language of
+                FR ->
+                    ( "À toi de jouer !", opponent ++ " a joué, tu as 30 secondes." )
+
+                EN ->
+                    ( "Your move!", opponent ++ " played, you have 30 seconds." )
+    in
+    { kind = "turn", title = title, body = body, collapse = "turn-" ++ gameKey, ttlS = 30, priority = 10 }
+
+
+{-| The reminders after 3, 7 and 14 days away (step 1, 2, 3). -}
+reminderNote : Int -> PlayerProfile -> Language -> Note
+reminderNote step profile language =
+    let
+        t =
+            I18n.translations language
+
+        rating =
+            String.fromInt (round profile.rating.value)
+
+        provisional =
+            Rating.isProvisional profile.rating
+
+        toNextTier =
+            Rating.nextTierAt profile.rating
+                |> Maybe.map (\( tier, at ) -> ( I18n.tierName t tier, at - round profile.rating.value ))
+                |> Maybe.andThen
+                    (\( tier, points ) ->
+                        if points > 0 && not provisional then
+                            Just ( tier, points )
+
+                        else
+                            Nothing
+                    )
+
+        ( title, body ) =
+            case ( step, language ) of
+                ( 1, FR ) ->
+                    ( "Une petite partie ?"
+                    , if provisional then
+                        "Quelques parties de plus et ton classement devient officiel."
+
+                      else
+                        "Ton classement : " ++ rating ++ ". Viens le défendre !"
+                    )
+
+                ( 1, EN ) ->
+                    ( "Fancy a game?"
+                    , if provisional then
+                        "A few more games and your rating becomes official."
+
+                      else
+                        "Your rating: " ++ rating ++ ". Come and defend it!"
+                    )
+
+                ( 2, FR ) ->
+                    ( "Ultimate Morpion"
+                    , case toNextTier of
+                        Just ( tier, points ) ->
+                            "Plus que " ++ String.fromInt points ++ " points avant " ++ tier ++ ". Une partie ?"
+
+                        Nothing ->
+                            "Ça fait une semaine ! Une partie rapide ?"
+                    )
+
+                ( 2, EN ) ->
+                    ( "Ultimate Morpion"
+                    , case toNextTier of
+                        Just ( tier, points ) ->
+                            "Only " ++ String.fromInt points ++ " points to " ++ tier ++ ". Fancy a game?"
+
+                        Nothing ->
+                            "It's been a week! A quick game?"
+                    )
+
+                ( _, FR ) ->
+                    ( "On t'attend !", "Deux semaines sans morpion ! Ton classement t'attend." )
+
+                ( _, EN ) ->
+                    ( "We miss you!", "Two weeks without a game! Your rating is waiting." )
+    in
+    { kind = "reminder", title = title, body = body, collapse = "reminder", ttlS = 6 * 3600, priority = 5 }

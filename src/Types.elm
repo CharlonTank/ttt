@@ -127,6 +127,45 @@ type alias FrontendModel =
     , isLoading : Bool
     , backendModel : Maybe BackendModel
     , frontendGame : Maybe FrontendGame
+    , native : Maybe NativeInfo
+    , pushPrompt : Bool
+    }
+
+
+{-| Inside the iPhone or Android app (Capacitor), what the device says: its
+platform, whether notifications are allowed, and how often the player said
+"Not now" to our own question (and when we last asked, ms).
+-}
+type alias NativeInfo =
+    { platform : String
+    , push : PushPermission
+    , notNow : Int
+    , askedAt : Int
+    }
+
+
+type PushPermission
+    = PushPrompt
+    | PushGranted
+    | PushDenied
+
+
+type NativeEvent
+    = NativeWeb
+    | NativeStatus NativeInfo
+    | NativePushToken String
+    | NativePushOpened String
+    | NativeUnknown
+
+
+{-| A phone that accepted notifications: its APNs token, the APNs server it
+belongs to ("prod" for TestFlight and App Store builds) and its language.
+-}
+type alias PushDevice =
+    { token : String
+    , env : String
+    , language : Language
+    , addedAt : Effect.Time.Posix
     }
 
 
@@ -376,6 +415,8 @@ type alias BackendModel =
     , games : SeqDict (Id GameId) ServerGame
     , finishedGames : SeqDict (Id GameId) ServerGame
     , connections : SeqDict SessionId (List ClientId)
+    , pushDevices : SeqDict SessionId PushDevice
+    , remindersSent : SeqDict PlayerKey Int
     }
 
 
@@ -440,6 +481,8 @@ type FrontendMsg
     | UpdateRename String
     | RenameSubmitted
     | CancelRename
+    | NativeEventReceived NativeEvent
+    | PushPromptAnswered Bool
 
 
 type FirstPlayer
@@ -472,6 +515,7 @@ type ToBackend
     | DeleteAccountToBackend String
     | RenameToBackend String
     | RequestLeaderboardToBackend
+    | RegisterPushToBackend String Language
 
 
 type BackendMsg
@@ -480,6 +524,7 @@ type BackendMsg
     | ClientDisconnected SessionId ClientId
     | BackendTick Effect.Time.Posix
     | BotMoveDue (Id GameId) Int
+    | PushAnswered SessionId String (Maybe String)
 
 
 type ToFrontend

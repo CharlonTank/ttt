@@ -1,0 +1,97 @@
+port module Native exposing (askPermission, haptic, notNow, requestStatus, subscription)
+
+{-| The iPhone and Android app (Capacitor, capacitor/) loads this site in a web
+view and adds `window.Capacitor`. elm-pkg-js/native.js talks to its plugins:
+notifications (permission, APNs token, a tapped notification) and haptics. In a
+plain browser it answers NativeWeb and ignores everything else.
+-}
+
+import Effect.Command as Command exposing (Command, FrontendOnly)
+import Effect.Subscription as Subscription exposing (Subscription)
+import Json.Decode as D
+import Json.Encode as E
+import Lamdera.Json as Json
+import Types exposing (NativeEvent(..), NativeInfo, PushPermission(..))
+
+
+port nativeOut_ : E.Value -> Cmd msg
+
+
+port nativeIn_ : (Json.Value -> msg) -> Sub msg
+
+
+out : String -> List ( String, E.Value ) -> Command FrontendOnly toMsg msg
+out kind fields =
+    Command.sendToJs "nativeOut_" nativeOut_ (E.object (( "kind", E.string kind ) :: fields))
+
+
+{-| Answered by NativeWeb, or NativeStatus (then NativePushToken when allowed). -}
+requestStatus : Command FrontendOnly toMsg msg
+requestStatus =
+    out "status" []
+
+
+{-| iOS's own question; answered by NativeStatus (and a token if allowed). -}
+askPermission : Command FrontendOnly toMsg msg
+askPermission =
+    out "ask" []
+
+
+{-| "Not now" to our question: counted on the device, asked again 14 days later at most 3 times. -}
+notNow : Command FrontendOnly toMsg msg
+notNow =
+    out "notNow" []
+
+
+{-| "LIGHT", "MEDIUM" or "HEAVY". -}
+haptic : String -> Command FrontendOnly toMsg msg
+haptic style =
+    out "haptic" [ ( "style", E.string style ) ]
+
+
+subscription : (NativeEvent -> msg) -> Subscription FrontendOnly msg
+subscription toMsg =
+    Subscription.fromJs "nativeIn_"
+        nativeIn_
+        (Json.decodeValue decoder >> Result.withDefault NativeUnknown >> toMsg)
+
+
+decoder : D.Decoder NativeEvent
+decoder =
+    D.field "kind" D.string
+        |> D.andThen
+            (\kind ->
+                case kind of
+                    "web" ->
+                        D.succeed NativeWeb
+
+                    "native" ->
+                        D.map4 NativeInfo
+                            (D.field "platform" D.string)
+                            (D.field "push" (D.map permission D.string))
+                            (D.field "notNow" D.int)
+                            (D.field "askedAt" D.int)
+                            |> D.map NativeStatus
+
+                    "pushToken" ->
+                        D.map NativePushToken (D.field "token" D.string)
+
+                    "pushOpened" ->
+                        D.map NativePushOpened (D.oneOf [ D.field "what" D.string, D.succeed "" ])
+
+                    _ ->
+                        D.succeed NativeUnknown
+            )
+
+
+permission : String -> PushPermission
+permission value =
+    case value of
+        "granted" ->
+            PushGranted
+
+        "denied" ->
+            PushDenied
+
+        _ ->
+            PushPrompt

@@ -1,4 +1,6 @@
-module I18n exposing (Language(..), Translation, languageToString, stringToLanguage, translations)
+module I18n exposing (Language(..), Translation, languageToString, stringToLanguage, tierName, translations)
+
+import Rating
 
 
 type alias Translation =
@@ -68,6 +70,10 @@ type alias Translation =
     , tierPlatinum : String
     , tierDiamond : String
     , tierMaster : String
+    , pushPromptTitle : String
+    , pushPromptBody : String
+    , pushPromptYes : String
+    , pushPromptLater : String
     , errorNameTaken : String
     , errorBadName : String
     , errorBadPassword : String
@@ -171,6 +177,10 @@ translations lang =
             , tierPlatinum = "Platine"
             , tierDiamond = "Diamant"
             , tierMaster = "Maître"
+            , pushPromptTitle = "Être prévenu ?"
+            , pushPromptBody = "Une notification quand c'est ton tour et que ton adversaire t'attend, et de temps en temps pour défendre ton classement. Rien d'autre."
+            , pushPromptYes = "Oui"
+            , pushPromptLater = "Plus tard"
             , errorNameTaken = "Ce pseudo est déjà pris"
             , errorBadName = "Pseudo de 3 à 16 caractères : lettres, chiffres, espace, . - _"
             , errorBadPassword = "Mot de passe de 6 caractères minimum"
@@ -270,6 +280,10 @@ translations lang =
             , tierPlatinum = "Platinum"
             , tierDiamond = "Diamond"
             , tierMaster = "Master"
+            , pushPromptTitle = "Get notified?"
+            , pushPromptBody = "A notification when it's your turn and your opponent is waiting, and now and then to defend your rating. Nothing else."
+            , pushPromptYes = "Yes"
+            , pushPromptLater = "Not now"
             , errorNameTaken = "This name is already taken"
             , errorBadName = "3 to 16 characters: letters, digits, space, . - _"
             , errorBadPassword = "Password needs at least 6 characters"
@@ -329,3 +343,28 @@ stringToLanguage str =
 
         _ ->
             EN
+
+
+tierName : Translation -> Rating.Tier -> String
+tierName t tier =
+    case tier of
+        Rating.Unranked ->
+            t.tierUnranked
+
+        Rating.Bronze ->
+            t.tierBronze
+
+        Rating.Silver ->
+            t.tierSilver
+
+        Rating.Gold ->
+            t.tierGold
+
+        Rating.Platinum ->
+            t.tierPlatinum
+
+        Rating.Diamond ->
+            t.tierDiamond
+
+        Rating.Master ->
+            t.tierMaster

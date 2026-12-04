@@ -6,3 +6,11 @@ module Env exposing (..)
 
 dummyConfigItem =
     ""
+
+
+{-| The notification relay's shared secret (push/, PUSH_SECRET). Empty here and
+in `lamdera live`: nothing is sent. Production: dashboard > Config.
+-}
+pushSecret : String
+pushSecret =
+    ""

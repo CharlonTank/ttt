@@ -31,10 +31,11 @@ import GameLogic
 import Html exposing (..)
 import Html.Attributes exposing (..)
 import Html.Events exposing (onClick, onInput)
-import I18n exposing (Language(..), Translation, languageToString, stringToLanguage, translations)
+import I18n exposing (Language(..), Translation, languageToString, stringToLanguage, tierName, translations)
 import Json.Decode as D
 import Json.Encode as E
 import Lamdera
+import Native
 import Lamdera.Json as Json
 import List.Extra as List
 import LocalStorage exposing (LocalStorageUpdate(..), localStorageDecoder)
@@ -104,6 +105,8 @@ init url key =
             , isLoading = True
             , backendModel = Nothing
             , frontendGame = Nothing
+            , native = Nothing
+            , pushPrompt = False
             }
 
         route =
@@ -114,6 +117,7 @@ init url key =
         [ LocalStorage.getLocalStorage
         , startLoadingAnimation
         , Effect.Lamdera.sendToBackend HelloToBackend
+        , Native.requestStatus
         , if route == AdminRoute then
             Effect.Lamdera.sendToBackend RequestBackendModelToBackend
 
@@ -745,6 +749,26 @@ update msg ({ localStorage } as model) =
                 Nothing ->
                     ( model, Command.none )
 
+        NativeEventReceived event ->
+            case event of
+                NativeStatus info ->
+                    ( { model | native = Just info }, Command.none )
+
+                NativePushToken token ->
+                    ( model, Effect.Lamdera.sendToBackend (RegisterPushToBackend token model.localStorage.language) )
+
+                _ ->
+                    ( model, Command.none )
+
+        PushPromptAnswered yes ->
+            ( { model | pushPrompt = False }
+            , if yes then
+                Native.askPermission
+
+              else
+                Native.notNow
+            )
+
         CancelRename ->
             updateAccountForm (\form -> { form | renaming = Nothing, error = Nothing }) model
 
@@ -902,6 +926,20 @@ updateFromBackend msg model =
 
                     else
                         Command.none
+
+                -- In the iPhone app: a light tap when the opponent played, a stronger one at the end
+                haptic =
+                    if justEnded && not isNew then
+                        Native.haptic "HEAVY"
+
+                    else if isNew && game.ending == Nothing then
+                        Native.haptic "MEDIUM"
+
+                    else if opponentMoved then
+                        Native.haptic "LIGHT"
+
+                    else
+                        Command.none
             in
             if isNew && game.ending /= Nothing && model.route /= GameRoute OnlineGameMode then
                 -- A finished game the player already left: don't pull them back into it
@@ -913,9 +951,13 @@ updateFromBackend msg model =
                     , route = GameRoute OnlineGameMode
                     , inMatchmaking = False
                     , showAbandonConfirm = model.showAbandonConfirm && game.ending == Nothing
+
+                    -- A game just ended: back on the home screen, the app may offer notifications (shouldOfferPush)
+                    , pushPrompt = model.pushPrompt || justEnded
                   }
                 , Command.batch
                     [ sound
+                    , haptic
                     , if model.route /= GameRoute OnlineGameMode then
                         Nav.pushUrl model.key "/"
 
@@ -1287,8 +1329,54 @@ viewHome ({ t, c } as userConfig) model =
         , if model.rulesModalVisible then
             viewRulesModal userConfig model
 
+          else if model.pushPrompt && shouldOfferPush model && model.route == HomeRoute && not model.inMatchmaking then
+            viewPushPrompt userConfig
+
           else
             text ""
+        ]
+
+
+{-| In the iPhone app, after a game, once the player has played 3 games: never
+when iOS already knows the answer, at most every 14 days, and never again after
+3 "Not now" (Tamalou's rule).
+-}
+shouldOfferPush : FrontendModel -> Bool
+shouldOfferPush model =
+    case ( model.native, model.me ) of
+        ( Just info, Just me ) ->
+            (info.push == PushPrompt)
+                && (me.games >= 3)
+                && (info.notNow < 3)
+                && (Effect.Time.posixToMillis model.now - info.askedAt >= 14 * 24 * 3600 * 1000)
+
+        _ ->
+            False
+
+
+viewPushPrompt : UserConfig -> Html FrontendMsg
+viewPushPrompt ({ t, c } as userConfig) =
+    div
+        Modal.overlay
+        [ div
+            (Modal.container c ++ [ Dom.idToAttribute (Dom.id "push-prompt") ])
+            [ div [ style "font-size" "2.4em" ] [ text "🔔" ]
+            , T.h2 c t.pushPromptTitle
+            , T.text c t.pushPromptBody
+            , div
+                Layout.flexCenterWithGap
+                [ button
+                    (Button.primary userConfig
+                        ++ [ onClick (PushPromptAnswered True), Dom.idToAttribute (Dom.id "push-yes") ]
+                    )
+                    [ text t.pushPromptYes ]
+                , button
+                    (Button.secondary userConfig
+                        ++ [ onClick (PushPromptAnswered False), Dom.idToAttribute (Dom.id "push-later") ]
+                    )
+                    [ text t.pushPromptLater ]
+                ]
+            ]
         ]
 
 
@@ -2338,6 +2426,7 @@ subscriptions model =
     Subscription.batch
         [ LocalStorage.receiveLocalStorage ReceivedLocalStorage
         , Effect.Time.every (Duration.seconds 1) Tick
+        , Native.subscription NativeEventReceived
         , if model.tutorialState == Nothing then
             Effect.Browser.Events.onKeyDown
                 (D.map
@@ -2565,31 +2654,6 @@ tierEmoji tier =
 
         Rating.Master ->
             "👑"
-
-
-tierName : Translation -> Rating.Tier -> String
-tierName t tier =
-    case tier of
-        Rating.Unranked ->
-            t.tierUnranked
-
-        Rating.Bronze ->
-            t.tierBronze
-
-        Rating.Silver ->
-            t.tierSilver
-
-        Rating.Gold ->
-            t.tierGold
-
-        Rating.Platinum ->
-            t.tierPlatinum
-
-        Rating.Diamond ->
-            t.tierDiamond
-
-        Rating.Master ->
-            t.tierMaster
 
 
 viewOnlineResultModal : UserConfig -> FrontendModel -> GameEnding -> Html FrontendMsg

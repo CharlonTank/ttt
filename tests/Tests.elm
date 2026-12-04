@@ -12,8 +12,10 @@ import Effect.Time
 import Expect
 import Frontend
 import GameLogic
+import I18n exposing (Language(..))
 import Ladder
 import Names
+import Push
 import Rating
 import SeqDict
 import Test exposing (Test, describe, test)
@@ -30,6 +32,7 @@ suite =
         , describe "Names" nameTests
         , describe "Ladder" ladderTests
         , describe "Accounts" accountTests
+        , describe "Notifications" pushTests
         , describe "End to end" (List.map Effect.Test.toTest endToEndTests)
         ]
 
@@ -399,6 +402,126 @@ sideOfS0 game =
 
 
 -- ACCOUNTS
+
+
+day : Int
+day =
+    24 * 3600 * 1000
+
+
+{-| t0 is 22:13:20 UTC: + 40 s is the start of a minute, the reminders' moment. -}
+minuteStart : Int
+minuteStart =
+    40000
+
+
+token : String
+token =
+    String.repeat 32 "ab"
+
+
+backendUpdate : BackendMsg -> BackendModel -> BackendModel
+backendUpdate msg model =
+    Backend.update msg model |> drop
+
+
+fromFrontend : SessionId -> ToBackend -> BackendModel -> BackendModel
+fromFrontend sessionId msg model =
+    Backend.updateFromFrontend sessionId c0 msg model |> drop
+
+
+tickAt : Int -> BackendModel -> BackendModel
+tickAt ms model =
+    backendUpdate (BackendTick (Effect.Time.millisToPosix (t0 + ms))) model
+
+
+{-| s0 came at t0, allowed notifications, then closed the app. -}
+awayWithPhone : BackendModel
+awayWithPhone =
+    freshBackend
+        |> backendUpdate (ClientConnected s0 c0)
+        |> fromFrontend s0 (RegisterPushToBackend token FR)
+        |> backendUpdate (ClientDisconnected s0 c0)
+
+
+sentTo : SessionId -> BackendModel -> Int
+sentTo sessionId model =
+    SeqDict.get (GuestKey sessionId) model.remindersSent |> Maybe.withDefault 0
+
+
+pushTests : List Test
+pushTests =
+    [ test "a phone's token is kept, moved to the session that sends it again, and a bad one refused" <|
+        \_ ->
+            let
+                first =
+                    freshBackend |> fromFrontend s0 (RegisterPushToBackend token FR)
+
+                moved =
+                    first |> fromFrontend s1 (RegisterPushToBackend token EN)
+
+                bad =
+                    freshBackend |> fromFrontend s0 (RegisterPushToBackend "not a token" FR)
+            in
+            Expect.equal
+                ( SeqDict.get s0 first.pushDevices |> Maybe.map (\d -> ( d.token, d.language ))
+                , ( SeqDict.member s0 moved.pushDevices, SeqDict.get s1 moved.pushDevices |> Maybe.map .language )
+                , SeqDict.size bad.pushDevices
+                )
+                ( Just ( token, FR ), ( False, Just EN ), 0 )
+    , test "a token Apple calls dead is forgotten, not a newer one" <|
+        \_ ->
+            let
+                registered =
+                    freshBackend |> fromFrontend s0 (RegisterPushToBackend token FR)
+            in
+            Expect.equal
+                ( registered |> backendUpdate (PushAnswered s0 token (Just "dead")) |> .pushDevices |> SeqDict.size
+                , registered |> backendUpdate (PushAnswered s0 (String.repeat 32 "cd") (Just "dead")) |> .pushDevices |> SeqDict.size
+                , registered |> backendUpdate (PushAnswered s0 token (Just "sent")) |> .pushDevices |> SeqDict.size
+                )
+                ( 0, 1, 1 )
+    , test "reminders after 3 then 7 days, at the hour of the last visit, once each" <|
+        \_ ->
+            Expect.equal
+                [ awayWithPhone |> tickAt (2 * day + minuteStart) |> sentTo s0
+                , awayWithPhone |> tickAt (3 * day + 3600 * 1000 + minuteStart) |> sentTo s0
+                , awayWithPhone |> tickAt (3 * day + minuteStart) |> sentTo s0
+                , awayWithPhone |> tickAt (3 * day + minuteStart) |> tickAt (3 * day + minuteStart + 60000) |> sentTo s0
+                , awayWithPhone |> tickAt (3 * day + minuteStart) |> tickAt (7 * day + minuteStart) |> sentTo s0
+                , awayWithPhone |> tickAt (15 * day + minuteStart) |> sentTo s0
+                ]
+                [ 0, 0, 1, 1, 2, 3 ]
+    , test "no reminder while the app is open, and coming back starts them over" <|
+        \_ ->
+            let
+                reminded =
+                    awayWithPhone |> tickAt (3 * day + minuteStart)
+            in
+            Expect.equal
+                ( awayWithPhone |> backendUpdate (ClientConnected s0 c0) |> tickAt (3 * day + minuteStart) |> sentTo s0
+                , reminded |> backendUpdate (ClientConnected s0 c0) |> sentTo s0
+                )
+                ( 0, 0 )
+    , test "the reminder texts follow the rating" <|
+        \_ ->
+            let
+                settled =
+                    { name = "a", rating = { value = 1500, deviation = 60, volatility = 0.06 }, games = 30, wins = 15, draws = 0, losses = 15, lastSeen = Effect.Time.millisToPosix 0 }
+
+                newcomer =
+                    { settled | rating = Rating.initial, games = 2 }
+            in
+            Expect.equal
+                [ (Push.reminderNote 2 settled FR).body
+                , (Push.reminderNote 1 newcomer EN).body
+                , (Push.turnNote "g" "Bow" FR).body
+                ]
+                [ "Plus que 50 points avant " ++ (I18n.translations FR).tierGold ++ ". Une partie ?"
+                , "A few more games and your rating becomes official."
+                , "Bow a joué, tu as 30 secondes."
+                ]
+    ]
 
 
 accountTests : List Test

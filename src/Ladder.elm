@@ -46,6 +46,7 @@ import Names
 import Random exposing (Generator)
 import Rating exposing (Rating)
 import SeqDict exposing (SeqDict)
+import Push
 import Set exposing (Set)
 import Types exposing (..)
 import UUID
@@ -1051,14 +1052,40 @@ playMove game chosen forced model =
 
             ( model3, botCmd ) =
                 scheduleBot game2 model2
+
+            next =
+                seatOf play.currentPlayer game2
+
+            -- The player whose turn it is left the app (closed, or in the background): a notification
+            turnPush =
+                case next.player of
+                    BotKey _ ->
+                        Command.none
+
+                    key ->
+                        if isOnline key model3 then
+                            Command.none
+
+                        else
+                            Push.sendToSessions (sessionsOf key model3)
+                                (Push.turnNote (gameKey game2) (seatOf side game2).name)
+                                model3
         in
         ( model3
         , Command.batch
             [ sendGameTo game2.x.player game2 model3
             , sendGameTo game2.o.player game2 model3
             , botCmd
+            , turnPush
             ]
         )
+
+
+gameKey : ServerGame -> String
+gameKey game =
+    case game.id of
+        Id uuid ->
+            UUID.toString uuid
 
 
 abandon : SessionId -> Id GameId -> BackendModel -> ( BackendModel, Cmd )
@@ -1176,8 +1203,83 @@ tick now model0 =
 
         ( model4, timerCmd ) =
             runTimers model3
+
+        ( model5, reminderCmd ) =
+            reminders model4
     in
-    ( prune model4, Command.batch [ matchCmd, botCmd, timerCmd ] )
+    ( prune model5, Command.batch [ matchCmd, botCmd, timerCmd, reminderCmd ] )
+
+
+{-| Once a minute: a player away 3, 7 then 14 days gets one reminder each time,
+at the hour (UTC) of their last visit, on the phones that allowed notifications.
+Coming back starts over (Push.forgetVisit).
+-}
+reminders : BackendModel -> ( BackendModel, Cmd )
+reminders model =
+    if modBy 60000 (nowMs model) >= 1000 then
+        ( model, Command.none )
+
+    else
+        let
+            day =
+                24 * 3600 * 1000
+
+            players =
+                SeqDict.keys model.pushDevices
+                    |> List.map (\sessionId -> keyOf sessionId model)
+                    |> List.foldr
+                        (\key acc ->
+                            if List.member key acc then
+                                acc
+
+                            else
+                                key :: acc
+                        )
+                        []
+
+            due key =
+                let
+                    profile =
+                        profileOf key model
+
+                    away =
+                        nowMs model - Effect.Time.posixToMillis profile.lastSeen
+
+                    step =
+                        if away >= 14 * day then
+                            3
+
+                        else if away >= 7 * day then
+                            2
+
+                        else if away >= 3 * day then
+                            1
+
+                        else
+                            0
+
+                    sent =
+                        SeqDict.get key model.remindersSent |> Maybe.withDefault 0
+                in
+                if
+                    (step > sent)
+                        && (Effect.Time.toHour Effect.Time.utc model.now == Effect.Time.toHour Effect.Time.utc profile.lastSeen)
+                        && not (isOnline key model)
+                then
+                    Just ( key, step, profile )
+
+                else
+                    Nothing
+        in
+        List.filterMap due players
+            |> List.foldl
+                (\( key, step, profile ) ( m, cmds ) ->
+                    ( { m | remindersSent = SeqDict.insert key step m.remindersSent }
+                    , Push.sendToSessions (sessionsOf key m) (Push.reminderNote step profile) m :: cmds
+                    )
+                )
+                ( model, [] )
+            |> Tuple.mapSecond Command.batch
 
 
 runTimers : BackendModel -> ( BackendModel, Cmd )
