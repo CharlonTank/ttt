@@ -20,6 +20,8 @@ exports.init = async function (app) {
   }
 
   async function permission() {
+    // Android notifications need Firebase (FCM), not set up yet: never offered there
+    if (cap.getPlatform() === 'android') return 'denied';
     try {
       const r = await cap.nativePromise('PushNotifications', 'checkPermissions');
       return (r && r.receive) || 'prompt';
@@ -85,6 +87,7 @@ exports.init = async function (app) {
         localStorage.setItem('pushAskedAt', String(Date.now()));
         let push = 'prompt';
         try {
+          if (cap.getPlatform() === 'android') throw new Error('no FCM yet');
           const r = await cap.nativePromise('PushNotifications', 'requestPermissions');
           push = (r && r.receive) || 'prompt';
         } catch (e) {
