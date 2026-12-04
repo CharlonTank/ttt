@@ -2315,7 +2315,11 @@ viewCell ({ t, c } as userConfig) frontendGame boardIndex isClickable cellStyles
             ++ cellStyles
             ++ lastMoveHighlight
             ++ (if isCellClickable then
-                    [ onClick (CellClicked { boardIndex = boardIndex, cellIndex = cellIndex }) ]
+                    -- role and label: VoiceOver, and the iPhone test, find the playable cells
+                    [ onClick (CellClicked { boardIndex = boardIndex, cellIndex = cellIndex })
+                    , Html.Attributes.attribute "role" "button"
+                    , Html.Attributes.attribute "aria-label" ("cell " ++ String.fromInt (boardIndex + 1) ++ "-" ++ String.fromInt (cellIndex + 1))
+                    ]
 
                 else
                     []

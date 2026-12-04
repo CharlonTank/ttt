@@ -1,0 +1,40 @@
+# The iPhone test: Ultimate Morpion in an iPhone simulator, with real touches against the production server: the
+# guest stays the same after a relaunch, an online move answered by the opponent. Run before every TestFlight
+# upload (ios-testflight.yml), or by hand from the PC:
+#
+#   gh workflow run iphone-test.yml -R CharlonTank/ttt && gh run watch -R CharlonTank/ttt
+#
+# On failure, the screenshots are in the iphone-test artifact (Xcode result bundle, .xcresult).
+name: iPhone test
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+jobs:
+  iphone:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Tools
+        run: |
+          brew install xcodegen
+          xcodebuild -version
+          cd capacitor && npm ci --no-audit --no-fund
+
+      - name: Test
+        run: capacitor/tests/iphone/run.sh
+
+      - name: Result
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iphone-test
+          path: /tmp/morpion-iphone-test.xcresult
+          retention-days: 7

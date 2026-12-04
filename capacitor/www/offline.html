@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ultimate Morpion</title>
+<style>
+  html, body { margin: 0; height: 100%; }
+  body { display: flex; align-items: center; justify-content: center; background: #f0f4f8; color: #1a202c;
+         font-family: -apple-system, system-ui, sans-serif; text-align: center; padding: 24px; box-sizing: border-box; }
+  @media (prefers-color-scheme: dark) { body { background: #1a202c; color: #f0f4f8; } }
+  .grid { font-size: 56px; letter-spacing: 6px; margin-bottom: 16px; }
+  h1 { font-size: 22px; margin: 0 0 8px; }
+  p { margin: 0 0 24px; opacity: .75; }
+  button { font: inherit; font-size: 18px; font-weight: 600; color: white; background: #3498db; border: 0;
+           border-radius: 12px; padding: 14px 32px; }
+</style>
+</head>
+<body>
+<div>
+  <div class="grid"><span style="color:#e74c3c">✕</span><span style="color:#3498db">◯</span></div>
+  <h1 id="t">Pas de connexion</h1>
+  <p id="m">Ultimate Morpion a besoin d'internet pour jouer en ligne.</p>
+  <button id="b" onclick="retry()">Réessayer</button>
+</div>
+<script>
+  if (!/^fr/i.test(navigator.language)) {
+    document.documentElement.lang = 'en';
+    document.getElementById('t').textContent = 'No connection';
+    document.getElementById('m').textContent = 'Ultimate Morpion needs the internet to play online.';
+    document.getElementById('b').textContent = 'Try again';
+  }
+  function retry() { location.href = 'https://morpion.lamdera.app/'; }
+  window.addEventListener('online', retry);
+</script>
+</body>
+</html>

@@ -1,0 +1,27 @@
+{
+  "appId": "app.charlon.morpion",
+  "appName": "Ultimate Morpion",
+  "webDir": "www",
+  "server": {
+    "url": "https://morpion.lamdera.app",
+    "errorPath": "offline.html"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 1500,
+      "launchAutoHide": true,
+      "backgroundColor": "#f0f4f8",
+      "showSpinner": false,
+      "launchFadeOutDuration": 300
+    },
+    "PushNotifications": {
+      "presentationOptions": ["badge", "sound", "alert"]
+    }
+  },
+  "ios": {
+    "contentInset": "never"
+  },
+  "android": {
+    "backgroundColor": "#f0f4f8"
+  }
+}

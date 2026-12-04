@@ -1,0 +1,158 @@
+# Ultimate Morpion on the iPhone without the Mac: built, signed and (on request) sent to TestFlight on a GitHub
+# macOS runner. Started from any machine (the PC):
+#
+#   gh workflow run ios-testflight.yml -R CharlonTank/ttt -f build=2                   # signed build only (artifact)
+#   gh workflow run ios-testflight.yml -R CharlonTank/ttt -f build=2 -f envoyer=true   # and upload to TestFlight
+#   gh run watch -R CharlonTank/ttt
+#
+# The app loads https://morpion.lamdera.app in its WKWebView (capacitor.config.json, server.url): a web deploy reaches
+# the app at once, and a new build is only needed for native changes (plugins, icon, Info.plist).
+# Local signing with the Apple Distribution certificate of team ARMKV2N3T8 and the app's App Store profile, never
+# Xcode's cloud signing (it breaks on the « É » of CHARLES-ANDRÉ). Repository secrets are set from the PC by
+# ~/.config/ios-signing/poser-secrets.sh CharlonTank/ttt app.charlon.morpion: IOS_P12, IOS_P12_PASSWORD,
+# IOS_PROFILE, ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8. Nothing is submitted for Apple's review: the upload stops
+# at TestFlight. The iPhone test (iphone-test.yml) must pass first.
+name: iOS TestFlight
+
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: "Build number (CURRENT_PROJECT_VERSION), above the last one uploaded"
+        required: true
+      version:
+        description: "Version (MARKETING_VERSION); empty = the project's"
+        required: false
+        default: ""
+      envoyer:
+        description: "Upload to TestFlight (otherwise: signed build only, kept as an artifact)"
+        type: boolean
+        default: false
+
+concurrency: ios-testflight
+
+jobs:
+  test:
+    uses: ./.github/workflows/iphone-test.yml
+
+  ios:
+    needs: test
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      APP_DIR: capacitor
+      XCODEPROJ: capacitor/ios/App/App.xcodeproj
+      SCHEME: App
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Xcode
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Capacitor
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          npm ci --no-audit --no-fund
+          npx cap sync ios
+
+      - name: Certificate and profile
+        env:
+          IOS_P12: ${{ secrets.IOS_P12 }}
+          IOS_P12_PASSWORD: ${{ secrets.IOS_P12_PASSWORD }}
+          IOS_PROFILE: ${{ secrets.IOS_PROFILE }}
+        run: |
+          KC="$RUNNER_TEMP/signature.keychain-db"
+          KCP="$(uuidgen)"
+          security create-keychain -p "$KCP" "$KC"
+          security set-keychain-settings -lut 3600 "$KC"
+          security unlock-keychain -p "$KCP" "$KC"
+          printf '%s' "$IOS_P12" | base64 --decode > "$RUNNER_TEMP/dist.p12"
+          security import "$RUNNER_TEMP/dist.p12" -k "$KC" -P "$IOS_P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          rm -f "$RUNNER_TEMP/dist.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KCP" "$KC" > /dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          security find-identity -v -p codesigning "$KC"
+
+          printf '%s' "$IOS_PROFILE" | base64 --decode > "$RUNNER_TEMP/app.mobileprovision"
+          security cms -D -i "$RUNNER_TEMP/app.mobileprovision" > "$RUNNER_TEMP/profile.plist"
+          UUID=$(plutil -extract UUID raw "$RUNNER_TEMP/profile.plist")
+          NAME=$(plutil -extract Name raw "$RUNNER_TEMP/profile.plist")
+          APPID=$(plutil -extract Entitlements.application-identifier raw "$RUNNER_TEMP/profile.plist")
+          TEAM=${APPID%%.*}
+          BUNDLE=${APPID#*.}
+          for d in "$HOME/Library/MobileDevice/Provisioning Profiles" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
+            mkdir -p "$d"; cp "$RUNNER_TEMP/app.mobileprovision" "$d/$UUID.mobileprovision"
+          done
+          echo "Profile « $NAME » ($UUID) for $BUNDLE, team $TEAM"
+          { echo "PROFILE_NAME=$NAME"; echo "TEAM_ID=$TEAM"; echo "BUNDLE_ID=$BUNDLE"; } >> "$GITHUB_ENV"
+
+      - name: Manual signing of the App target
+        run: |
+          sed -i '' -e "s/CODE_SIGN_STYLE = Automatic;/CODE_SIGN_STYLE = Manual; CODE_SIGN_IDENTITY = \"Apple Distribution\"; PROVISIONING_PROFILE_SPECIFIER = \"$PROFILE_NAME\";/" "$XCODEPROJ/project.pbxproj"
+          grep -c "PROVISIONING_PROFILE_SPECIFIER = \"$PROFILE_NAME\"" "$XCODEPROJ/project.pbxproj"
+
+      - name: Archive
+        env:
+          BUILD: ${{ inputs.build }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          xcodebuild -project "$XCODEPROJ" -scheme "$SCHEME" -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            DEVELOPMENT_TEAM="$TEAM_ID" CURRENT_PROJECT_VERSION="$BUILD" ${VERSION:+MARKETING_VERSION="$VERSION"} \
+            -quiet archive
+
+      - name: Signed export
+        run: |
+          cat > "$RUNNER_TEMP/export.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>export</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>teamID</key><string>$TEAM_ID</string>
+            <key>signingCertificate</key><string>Apple Distribution</string>
+            <key>provisioningProfiles</key><dict><key>$BUNDLE_ID</key><string>$PROFILE_NAME</string></dict>
+            <key>uploadSymbols</key><true/>
+            <key>stripSwiftSymbols</key><true/>
+          </dict></plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/App.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/export.plist" \
+            -exportPath "$RUNNER_TEMP/export"
+          IPA=$(ls "$RUNNER_TEMP"/export/*.ipa)
+          echo "IPA=$IPA" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/verif" && unzip -q "$IPA" -d "$RUNNER_TEMP/verif"
+          APP=$(ls -d "$RUNNER_TEMP"/verif/Payload/*.app)
+          codesign --verify --deep --strict "$APP"
+          codesign -dvv "$APP" 2>&1 | grep -e '^Authority=' -e '^TeamIdentifier=' -e '^Identifier='
+          codesign -d --entitlements :- "$APP" 2>/dev/null | grep -A1 aps-environment
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' -c 'Print :CFBundleVersion' "$APP/Info.plist"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ipa-${{ inputs.build }}
+          path: ${{ env.IPA }}
+          retention-days: 7
+
+      - name: Upload to TestFlight
+        if: ${{ inputs.envoyer }}
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          mkdir -p ~/.appstoreconnect/private_keys
+          printf '%s\n' "$ASC_KEY_P8" > ~/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8
+          xcrun altool --upload-app -f "$IPA" -t ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" --output-format normal
+
+      - name: Cleanup
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signature.keychain-db" 2>/dev/null || true
+          rm -rf ~/.appstoreconnect "$RUNNER_TEMP"/*.mobileprovision "$RUNNER_TEMP/profile.plist"
