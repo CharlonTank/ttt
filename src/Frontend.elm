@@ -2911,7 +2911,12 @@ viewOnlineResultModal ({ t, c } as userConfig) model rated ending =
                 )
             , case ( ending.reason, ending.result ) of
                 ( ByAbort, _ ) ->
-                    T.text c t.gameAbortedNote
+                    if rated then
+                        T.text c t.gameAbortedNote
+
+                    else
+                        -- a friendly game says it once, below
+                        text ""
 
                 ( ByForfeit, Won ) ->
                     T.text c t.opponentResigned
