@@ -1,6 +1,6 @@
 module Bot exposing (findBestMove)
 
-import GameLogic exposing (makeMove, nextPlayer)
+import GameLogic exposing (isBigBoardComplete, makeMove, nextPlayer)
 import List.Extra as List
 import Types exposing (..)
 
@@ -45,7 +45,7 @@ findBestMove game difficulty =
                             makeMove game move game.currentPlayer
 
                         baseScore =
-                            alphabeta newBoard depthForDifficulty -10000 10000 False
+                            alphabeta game.currentPlayer newBoard depthForDifficulty -10000 10000 False
 
                         -- Add randomness based on difficulty
                         randomFactor =
@@ -100,29 +100,35 @@ findBestMove game difficulty =
     bestMove
 
 
-alphabeta : BoardState a -> Int -> Int -> Int -> Bool -> Int
-alphabeta game depth alpha beta isMaximizing =
+{-| Every score is from `me`'s side (the bot choosing the move): a win for
+`me` is high, a loss low, a full board without a winner 0, sooner being better.
+-}
+alphabeta : PlayerSide -> BoardState a -> Int -> Int -> Int -> Bool -> Int
+alphabeta me game depth alpha beta isMaximizing =
     case game.winner of
         Just winner ->
-            if winner == game.currentPlayer then
+            if winner == me then
                 1000 + depth
 
             else
                 -1000 - depth
 
         Nothing ->
-            if depth == 0 then
-                evaluatePosition game game.currentPlayer
+            if isBigBoardComplete game.boards then
+                0
+
+            else if depth == 0 then
+                evaluatePosition game me
 
             else if isMaximizing then
-                alphabetaMax game depth alpha beta
+                alphabetaMax me game depth alpha beta
 
             else
-                alphabetaMin game depth alpha beta
+                alphabetaMin me game depth alpha beta
 
 
-alphabetaMax : BoardState a -> Int -> Int -> Int -> Int
-alphabetaMax game depth alpha beta =
+alphabetaMax : PlayerSide -> BoardState a -> Int -> Int -> Int -> Int
+alphabetaMax me game depth alpha beta =
     let
         availableMoves =
             getAllAvailableMoves game
@@ -138,7 +144,7 @@ alphabetaMax game depth alpha beta =
                             makeMove game move game.currentPlayer
 
                         score =
-                            alphabeta newBoard (depth - 1) currentAlpha beta False
+                            alphabeta me newBoard (depth - 1) currentAlpha beta False
 
                         newBestScore =
                             Basics.max bestScore score
@@ -156,8 +162,8 @@ alphabetaMax game depth alpha beta =
     helper availableMoves alpha -10000
 
 
-alphabetaMin : BoardState a -> Int -> Int -> Int -> Int
-alphabetaMin game depth alpha beta =
+alphabetaMin : PlayerSide -> BoardState a -> Int -> Int -> Int -> Int
+alphabetaMin me game depth alpha beta =
     let
         helper moves currentBeta bestScore =
             case moves of
@@ -170,7 +176,7 @@ alphabetaMin game depth alpha beta =
                             makeMove game move game.currentPlayer
 
                         score =
-                            alphabeta newBoard (depth - 1) alpha currentBeta True
+                            alphabeta me newBoard (depth - 1) alpha currentBeta True
 
                         newBestScore =
                             Basics.min bestScore score
