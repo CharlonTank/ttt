@@ -40,7 +40,7 @@ final class SmokeTests: XCTestCase {
         let play = app.buttons.matching(NSPredicate(format: "label MATCHES %@", "^\\W*(Play|Jouer)$")).firstMatch
         XCTAssertTrue(play.waitForExistence(timeout: 10), "no Play button on the home screen")
         play.tap()
-        let ours = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@ OR label BEGINSWITH %@", "It's your turn", "C'est votre tour")).firstMatch
+        let ours = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@ OR label BEGINSWITH %@", "It's your turn", "À toi de jouer")).firstMatch
         XCTAssertTrue(ours.waitForExistence(timeout: 60), "no online game, or never our turn")
         let cell = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'cell '")).firstMatch
         XCTAssertTrue(cell.waitForExistence(timeout: 5), "our turn, but no playable cell")
