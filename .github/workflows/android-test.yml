@@ -7,6 +7,11 @@ name: android-test
 
 on:
   workflow_dispatch:
+    inputs:
+      away_probe:
+        description: "Seconds the app stays in the background before a friend accepts (empty = skip this probe)"
+        required: false
+        default: ""
 
 jobs:
   android:
@@ -53,6 +58,8 @@ jobs:
 
       - name: Play on the emulator
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          MORPION_AWAY_PROBE: ${{ inputs.away_probe }}
         with:
           api-level: 35
           target: google_apis

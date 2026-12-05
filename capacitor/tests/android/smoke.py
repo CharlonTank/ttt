@@ -149,4 +149,20 @@ wait(r"^(Forfeit|Abandonner)$", 90, "the challenge game, opened from the notific
 shot("7-challenge-game")
 friend.kill()
 print("[android] ok tapping it opens the app on the game with the friend")
+
+# 4. For information, no failure: the app only in the background (not killed). Does the server still see the
+# player as connected? Then a friend's acceptance starts the game at once, and no notification is sent.
+if os.environ.get("MORPION_AWAY_PROBE"):
+    adb("shell", "am", "force-stop", PKG)
+    launch()
+    tap(wait(r"^(Challenge a friend|Défier un ami)$", 90, "challenge button"))
+    code = re.search(r"/d/([A-Z0-9]{6})", label(wait(r"/d/[A-Z0-9]{6}", 30, "challenge link"))).group(1)
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    wait_s = int(os.environ["MORPION_AWAY_PROBE"])
+    time.sleep(wait_s)
+    friend = subprocess.Popen(["node", ACCEPT, code, "5"], stdout=subprocess.PIPE, text=True)
+    outcome = friend.stdout.readline().strip()
+    friend.wait()
+    print(f"[android] info: app in the background for {wait_s}s, the friend's acceptance gives {outcome!r}"
+          + (" (seen as connected: no notification)" if outcome == "started" else ""))
 print("[android] PASSED")
