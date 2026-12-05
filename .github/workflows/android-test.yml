@@ -1,5 +1,6 @@
 # The Android test: the app built for the emulator, then capacitor/tests/android/smoke.py plays on it with real taps
-# against the production server. Screenshots in the run's artifacts.
+# against the production server, down to a notification sent through Firebase. Screenshots in the run's artifacts.
+# The secret GOOGLE_SERVICES_JSON is the app's Firebase config (on the PC: ~/.android-keystores/morpion-google-services.json).
 #
 #   gh workflow run android-test.yml -R CharlonTank/ttt
 name: android-test
@@ -29,8 +30,17 @@ jobs:
         with:
           node-version: 22
 
-      - name: Build the app
+      - name: The friend's browser (scripts/sentinelle/accept-challenge.mjs)
         run: |
+          cd scripts/sentinelle
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Build the app
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          printf '%s' "$GOOGLE_SERVICES_JSON" > capacitor/android/app/google-services.json
           cd capacitor
           npm ci
           npx cap sync android

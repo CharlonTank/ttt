@@ -3,7 +3,10 @@
 against the production server, read through the accessibility tree (uiautomator), like a player would:
 
   1. the app opens on the home screen with a guest profile, and keeps it after a restart;
-  2. an online game: a move each way, then forfeit before the 4th move, which aborts the game.
+  2. an online game: a move each way, then forfeit before the 4th move, which aborts the game;
+  3. a notification: the player challenges a friend and leaves the app, Android kills it in the background, the
+     friend accepts in a browser (scripts/sentinelle/accept-challenge.mjs): "Challenge accepted!" arrives through
+     the relay and Firebase, and tapping it opens the app on the game. Needs app/google-services.json in the build.
 
     python3 capacitor/tests/android/smoke.py APP.apk OUT_DIR
 
@@ -15,6 +18,7 @@ import xml.etree.ElementTree as ET
 
 APK, OUT = sys.argv[1], sys.argv[2]
 PKG = "app.charlon.morpion"
+ACCEPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../scripts/sentinelle/accept-challenge.mjs")
 os.makedirs(OUT, exist_ok=True)
 last_xml = ""
 
@@ -73,6 +77,8 @@ CHIP = r"\b\d{3,4}\??$"  # the profile chip ends with the rating: "🌱 irina 15
 
 adb("install", "-r", APK)
 adb("shell", "pm", "clear", PKG)
+# the system's "Allow notifications?" answered yes, as a player would after the game's own explanation
+adb("shell", "pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
 print("[android] app installed")
 
 # 1. A guest, kept across launches
@@ -105,4 +111,42 @@ tap(wait(r"^(Confirm forfeit|Confirmer l'abandon)$", 10, "forfeit confirmation")
 wait(r"Game aborted|Partie annulée", 20, "the aborted game result")
 shot("4-aborted")
 print("[android] ok online game: a move each way, then aborted")
+
+# 3. A friend accepts a challenge while the app is gone: the notification, then the game when it is tapped
+adb("shell", "am", "force-stop", PKG)
+launch()
+tap(wait(r"^(Challenge a friend|Défier un ami)$", 90, "challenge button"))
+link = wait(r"/d/[A-Z0-9]{6}", 30, "challenge link")
+code = re.search(r"/d/([A-Z0-9]{6})", label(link)).group(1)
+shot("5-challenge")
+adb("shell", "input", "keyevent", "KEYCODE_HOME")
+time.sleep(3)
+adb("shell", "am", "kill", PKG)  # what Android does to an app left in the background, unlike force-stop
+time.sleep(8)
+friend = subprocess.Popen(["node", ACCEPT, code, "150"], stdout=subprocess.PIPE, text=True)
+outcome = friend.stdout.readline().strip()
+if outcome != "waiting":
+    shot("failure")
+    raise SystemExit(f"[android] FAIL: the friend's browser says {outcome!r}, expected the challenger away (waiting)")
+end = time.time() + 90
+while time.time() < end:
+    out = adb("shell", "dumpsys", "notification", "--noredact", check=False)
+    if re.search(r"pkg=app\.charlon\.morpion", out) and re.search(r"Challenge accepted|Défi accepté", out):
+        break
+    time.sleep(2)
+else:
+    with open(f"{OUT}/notifications.txt", "w") as f:
+        f.write(adb("shell", "dumpsys", "notification", "--noredact", check=False))
+    shot("failure")
+    raise SystemExit("[android] FAIL: no \"Challenge accepted\" notification after 90s (see notifications.txt)")
+print("[android] ok notification received while the app was killed")
+adb("shell", "cmd", "statusbar", "expand-notifications")
+note = wait(r"Challenge accepted|Défi accepté", 15, "the notification in the shade")
+time.sleep(1)
+shot("6-notification")
+tap(note)
+wait(r"^(Forfeit|Abandonner)$", 90, "the challenge game, opened from the notification")
+shot("7-challenge-game")
+friend.kill()
+print("[android] ok tapping it opens the app on the game with the friend")
 print("[android] PASSED")

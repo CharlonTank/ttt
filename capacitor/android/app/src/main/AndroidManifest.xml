@@ -59,4 +59,6 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Android 13+: asked by the game (elm-pkg-js/native.js) after it explains what for -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 </manifest>
