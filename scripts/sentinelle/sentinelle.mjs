@@ -105,7 +105,8 @@ async function relay() {
   try {
     const r = await fetch(RELAY);
     const j = await r.json();
-    record('relay', j.ok && j.apns && j.secret, `apns key ${j.apns ? 'set' : 'MISSING'}, secret ${j.secret ? 'set' : 'MISSING'}`);
+    const set = (b) => (b ? 'set' : 'MISSING');
+    record('relay', j.ok && j.apns && j.fcm && j.secret, `apns key ${set(j.apns)}, fcm key ${set(j.fcm)}, secret ${set(j.secret)}`);
   } catch (e) {
     record('relay', false, 'unreachable: ' + e.message);
   }
