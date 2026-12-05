@@ -1,9 +1,10 @@
 module Push exposing (Note, answered, challengeNote, forgetVisit, register, reminderNote, sendToSessions, turnNote)
 
-{-| Notifications on the phones of the iPhone app. A device that allowed them
-sends its APNs token (RegisterPushToBackend); the backend posts each note to
-the relay (push/, a Cloudflare Worker that signs for Apple and speaks HTTP/2,
-which Lamdera can't), and forgets a token Apple calls dead.
+{-| Notifications on the phones of the iPhone and Android app. A device that
+allowed them sends its token (RegisterPushToBackend): Apple's (APNs, hex) or
+Google's (FCM). The backend posts each note to the relay (push/, a Cloudflare
+Worker that signs for Apple and Google, which Lamdera can't), and forgets a
+token the service calls dead.
 
 The relay's shared secret is `Env.pushSecret`: empty in `lamdera live` (nothing
 is sent), set in the dashboard's Config for production.
@@ -45,16 +46,41 @@ relay =
 {-| A device's token, moved to this session if another one had it. -}
 register : SessionId -> String -> Language -> BackendModel -> BackendModel
 register sessionId token language model =
-    if String.length token >= 32 && String.length token <= 200 && String.all Char.isHexDigit token then
-        { model
-            | pushDevices =
-                model.pushDevices
-                    |> SeqDict.filter (\other device -> other == sessionId || device.token /= token)
-                    |> SeqDict.insert sessionId { token = token, env = "prod", language = language, addedAt = model.now }
-        }
+    case tokenService token of
+        Just env ->
+            { model
+                | pushDevices =
+                    model.pushDevices
+                        |> SeqDict.filter (\other device -> other == sessionId || device.token /= token)
+                        |> SeqDict.insert sessionId { token = token, env = env, language = language, addedAt = model.now }
+            }
+
+        Nothing ->
+            model
+
+
+{-| Which service takes the token, as the relay's "env": an iPhone's APNs token
+is hex, an Android FCM token is longer and has a colon (`<instance id>:APA91b…`).
+-}
+tokenService : String -> Maybe String
+tokenService token =
+    let
+        size =
+            String.length token
+    in
+    if size >= 32 && size <= 200 && String.all Char.isHexDigit token then
+        Just "prod"
+
+    else if size >= 100 && size <= 4096 && String.contains ":" token && String.all fcmChar token then
+        Just "fcm"
 
     else
-        model
+        Nothing
+
+
+fcmChar : Char -> Bool
+fcmChar c =
+    Char.isAlphaNum c || c == ':' || c == '_' || c == '-'
 
 
 {-| The player came back: the reminders start over from this visit. -}

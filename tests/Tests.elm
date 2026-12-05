@@ -488,6 +488,18 @@ pushTests =
                 , SeqDict.size bad.pushDevices
                 )
                 ( Just ( token, FR ), ( False, Just EN ), 0 )
+    , test "an Android phone's FCM token goes to Google, an iPhone's to Apple" <|
+        \_ ->
+            let
+                fcm =
+                    "dQw4w9WgXcQ:APA91b" ++ String.repeat 30 "Ab_9-"
+
+                envOf t =
+                    freshBackend |> fromFrontend s0 (RegisterPushToBackend t FR) |> .pushDevices |> SeqDict.get s0 |> Maybe.map .env
+            in
+            Expect.equal
+                [ envOf fcm, envOf token, envOf ("no colon" ++ String.repeat 30 "Ab_9-"), envOf "short:APA91b" ]
+                [ Just "fcm", Just "prod", Nothing, Nothing ]
     , test "a token Apple calls dead is forgotten, not a newer one" <|
         \_ ->
             let

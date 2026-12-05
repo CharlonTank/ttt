@@ -19,9 +19,25 @@ exports.init = async function (app) {
     });
   }
 
+  // Android shows a notification in a channel: this one rings with the app's sound (res/raw/morpion.ogg). A channel's
+  // sound can't change once created; its name follows the phone's language.
+  async function channel() {
+    if (cap.getPlatform() !== 'android') return;
+    const fr = /^fr/i.test(navigator.language || '');
+    await cap
+      .nativePromise('PushNotifications', 'createChannel', {
+        id: 'morpion',
+        name: fr ? 'Parties et défis' : 'Games and challenges',
+        description: fr ? 'Ton tour, les défis acceptés, les rappels' : 'Your turn, accepted challenges, reminders',
+        importance: 5,
+        sound: 'morpion',
+        vibration: true,
+        visibility: 1,
+      })
+      .catch((e) => console.log('[native] channel failed', e));
+  }
+
   async function permission() {
-    // Android notifications need Firebase (FCM), not set up yet: never offered there
-    if (cap.getPlatform() === 'android') return 'denied';
     try {
       const r = await cap.nativePromise('PushNotifications', 'checkPermissions');
       return (r && r.receive) || 'prompt';
@@ -34,7 +50,9 @@ exports.init = async function (app) {
     send({ kind: 'native', platform: cap.getPlatform(), push: push, notNow: num('pushNotNow'), askedAt: num('pushAskedAt') });
     if (push === 'granted') {
       listen();
-      cap.nativePromise('PushNotifications', 'register').catch((e) => console.log('[native] push register failed', e));
+      channel().then(() =>
+        cap.nativePromise('PushNotifications', 'register').catch((e) => console.log('[native] push register failed', e)),
+      );
     }
   }
 
@@ -109,7 +127,6 @@ exports.init = async function (app) {
         localStorage.setItem('pushAskedAt', String(Date.now()));
         let push = 'prompt';
         try {
-          if (cap.getPlatform() === 'android') throw new Error('no FCM yet');
           const r = await cap.nativePromise('PushNotifications', 'requestPermissions');
           push = (r && r.receive) || 'prompt';
         } catch (e) {

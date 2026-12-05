@@ -1,20 +1,25 @@
 // The notification relay of Ultimate Morpion (app.charlon.morpion): the Lamdera backend posts a notification, this
-// Worker signs Apple's provider token and sends it to APNs over HTTP/2. Adapted from Tamalou's sender
+// Worker sends it to Apple (APNs, iPhone) or Google (FCM, Android). Lamdera can do neither itself: APNs wants an
+// ES256 JWT over HTTP/2, FCM an OAuth token signed RS256. Adapted from Tamalou's sender
 // (tamalou-v2/cloud/src/worker/push.ts).
 //
 //   POST /send   authorization: Bearer <PUSH_SECRET>
-//                {"token": "<hex>", "env": "prod" | "dev", "title", "body", "kind", "url"?, "collapse"?,
+//                {"token", "env": "prod" | "dev" (APNs) | "fcm", "title", "body", "kind", "url"?, "collapse"?,
 //                 "ttl_s"?, "priority"? (10 at once, 5 when it suits the phone)}
 //             -> {"result": "sent" | "dead" | "failed", "status"?, "reason"?}
-//   "dead": Apple will never deliver to this token again (app removed, token replaced): the backend forgets it.
+//   "dead": the service will never deliver to this token again (app removed, token replaced): the backend forgets it.
 //
-// Token-based authentication (Apple's "Establishing a token-based connection to APNs"): a JWT signed ES256 with the
-// team's APNs key, {"alg": "ES256", "kid"}, {"iss": team, "iat"}; Apple refuses one older than an hour and one renewed
-// more often than every 20 minutes, so one is kept 45 minutes per isolate. Tokens are never logged.
+// APNs, token-based authentication (Apple's "Establishing a token-based connection to APNs"): a JWT signed ES256 with
+// the team's APNs key, {"alg": "ES256", "kid"}, {"iss": team, "iat"}; Apple refuses one older than an hour and one
+// renewed more often than every 20 minutes, so one is kept 45 minutes per isolate.
+// FCM HTTP v1: the Firebase project's service account (FCM_SERVICE_ACCOUNT, its JSON key) signs an RS256 assertion,
+// exchanged at Google's token endpoint for an access token valid an hour, kept 50 minutes per isolate.
+// Tokens are never logged.
 
 export interface Env {
   APNS_KEY?: string;
   APNS_KEY_ID?: string;
+  FCM_SERVICE_ACCOUNT?: string;
   PUSH_SECRET?: string;
 }
 
@@ -24,14 +29,24 @@ const SOUND = 'morpion.caf'; // in the app's bundle (capacitor/ios/App/App/morpi
 const HOSTS: Record<string, string> = { prod: 'https://api.push.apple.com', dev: 'https://api.sandbox.push.apple.com' };
 const DEAD_REASONS = ['BadDeviceToken', 'DeviceTokenNotForTopic', 'Unregistered'];
 const JWT_TTL_MS = 45 * 60 * 1000;
+// Android: the channel the app creates (elm-pkg-js/native.js) with the sound res/raw/morpion.ogg
+const FCM_CHANNEL = 'morpion';
+const FCM_SOUND = 'morpion';
+const FCM_TOKEN_TTL_MS = 50 * 60 * 1000;
 
 let cached: { kid: string; jwt: string; at: number } | null = null;
+let fcmCached: { email: string; token: string; at: number } | null = null;
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === 'GET' && url.pathname === '/') {
-      return json({ ok: true, apns: Boolean(env.APNS_KEY && env.APNS_KEY_ID), secret: Boolean(env.PUSH_SECRET) });
+      return json({
+        ok: true,
+        apns: Boolean(env.APNS_KEY && env.APNS_KEY_ID),
+        fcm: Boolean(env.FCM_SERVICE_ACCOUNT),
+        secret: Boolean(env.PUSH_SECRET),
+      });
     }
     if (request.method !== 'POST' || url.pathname !== '/send') {
       return json({ error: 'not found' }, 404);
@@ -39,18 +54,130 @@ export default {
     if (!env.PUSH_SECRET || !(await sameSecret(request.headers.get('authorization') ?? '', `Bearer ${env.PUSH_SECRET}`))) {
       return json({ error: 'unauthorized' }, 401);
     }
-    if (!env.APNS_KEY || !env.APNS_KEY_ID) {
-      return json({ result: 'failed', reason: 'no APNs key' });
-    }
     let note: Record<string, unknown>;
     try {
       note = await request.json();
     } catch {
       return json({ error: 'bad json' }, 400);
     }
+    if (note.env === 'fcm') {
+      return json(env.FCM_SERVICE_ACCOUNT ? await sendFcm(env.FCM_SERVICE_ACCOUNT, note) : { result: 'failed', reason: 'no FCM key' });
+    }
+    if (!env.APNS_KEY || !env.APNS_KEY_ID) {
+      return json({ result: 'failed', reason: 'no APNs key' });
+    }
     return json(await send(env, note));
   },
 };
+
+async function sendFcm(serviceAccount: string, note: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const token = String(note.token ?? '');
+  if (!/^[A-Za-z0-9_:-]{100,4096}$/.test(token)) {
+    return { result: 'dead', reason: 'not an FCM token' };
+  }
+  let account: { project_id: string; client_email: string; private_key: string };
+  let access: string;
+  try {
+    account = JSON.parse(serviceAccount);
+    access = await fcmAccessToken(account);
+  } catch (e) {
+    console.log(`[push] no FCM access token: ${String(e).slice(0, 200)}`);
+    return { result: 'failed', reason: 'fcm auth' };
+  }
+  const urgent = note.priority !== 5;
+  const ttl = Math.max(0, Math.floor(Number(note.ttl_s ?? 0)));
+  const collapse = String(note.collapse ?? '').slice(0, 64);
+  const title = String(note.title ?? '');
+  const body = String(note.body ?? '');
+  const kind = String(note.kind ?? '');
+  const message = {
+    token,
+    notification: { title, body },
+    data: { kind, url: String(note.url ?? '') },
+    android: {
+      priority: urgent ? 'HIGH' : 'NORMAL',
+      ttl: `${ttl}s`,
+      ...(collapse !== '' ? { collapse_key: collapse } : {}),
+      notification: {
+        channel_id: FCM_CHANNEL,
+        sound: FCM_SOUND,
+        icon: 'ic_stat_morpion',
+        color: '#1F6FB2',
+        ...(collapse !== '' ? { tag: collapse } : {}),
+      },
+    },
+  };
+  let res: Response;
+  try {
+    res = await fetch(`https://fcm.googleapis.com/v1/projects/${account.project_id}/messages:send`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${access}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ message }),
+    });
+  } catch {
+    console.log(`[push] ${kind} not sent: FCM could not be reached`);
+    return { result: 'failed', reason: 'unreachable' };
+  }
+  if (res.status === 200) {
+    return { result: 'sent' };
+  }
+  let reason = '';
+  let detail = '';
+  try {
+    const err = (await res.json()) as { error?: { status?: string; message?: string; details?: { errorCode?: string }[] } };
+    reason = err?.error?.details?.find((d) => typeof d?.errorCode === 'string')?.errorCode ?? err?.error?.status ?? '';
+    detail = String(err?.error?.message ?? '');
+  } catch {
+    reason = '';
+  }
+  if (res.status === 401) {
+    fcmCached = null;
+  }
+  // UNREGISTERED: the app was removed or the token replaced. INVALID_ARGUMENT only when it is about the token: the
+  // same code for a malformed message must not make the backend forget good tokens.
+  if (reason === 'UNREGISTERED' || (res.status === 400 && reason === 'INVALID_ARGUMENT' && /registration token/i.test(detail))) {
+    return { result: 'dead', status: res.status, reason };
+  }
+  console.log(`[push] ${kind} not sent: FCM answered ${res.status} ${reason} ${detail.slice(0, 200)}`);
+  return { result: 'failed', status: res.status, reason };
+}
+
+async function fcmAccessToken(account: { client_email: string; private_key: string }): Promise<string> {
+  const now = Date.now();
+  if (fcmCached && fcmCached.email === account.client_email && now - fcmCached.at < FCM_TOKEN_TTL_MS) {
+    return fcmCached.token;
+  }
+  const b64 = account.private_key.replace(/\\n/g, '\n').replace(/-----(BEGIN|END) PRIVATE KEY-----/g, '').replace(/\s+/g, '');
+  const der = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey('pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+  const enc = new TextEncoder();
+  const iat = Math.floor(now / 1000);
+  const head = b64url(enc.encode(JSON.stringify({ alg: 'RS256', typ: 'JWT' })));
+  const claims = b64url(
+    enc.encode(
+      JSON.stringify({
+        iss: account.client_email,
+        scope: 'https://www.googleapis.com/auth/firebase.messaging',
+        aud: 'https://oauth2.googleapis.com/token',
+        iat,
+        exp: iat + 3600,
+      }),
+    ),
+  );
+  const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, enc.encode(`${head}.${claims}`));
+  const assertion = `${head}.${claims}.${b64url(new Uint8Array(sig))}`;
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: `grant_type=${encodeURIComponent('urn:ietf:params:oauth:grant-type:jwt-bearer')}&assertion=${assertion}`,
+  });
+  const out = (await res.json()) as { access_token?: string; error?: string };
+  if (!res.ok || !out.access_token) {
+    throw new Error(`token endpoint ${res.status} ${out.error ?? ''}`);
+  }
+  fcmCached = { email: account.client_email, token: out.access_token, at: now };
+  return out.access_token;
+}
 
 async function send(env: Env, note: Record<string, unknown>): Promise<Record<string, unknown>> {
   const token = String(note.token ?? '');

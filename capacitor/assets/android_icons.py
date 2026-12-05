@@ -32,6 +32,14 @@ for dens, k in {"mdpi": 1, "hdpi": 1.5, "xhdpi": 2, "xxhdpi": 3, "xxxhdpi": 4}.i
     fg.resize((f, f), Image.LANCZOS).save(f"{d}/ic_launcher_foreground.png")
     white.resize((f, f), Image.LANCZOS).save(f"{d}/ic_launcher_monochrome.png")
 
+# Status-bar icon of the notifications (ic_stat_morpion): Android draws only its alpha, in white, 24 dp
+note = art(0.06)
+note_white = Image.new("RGBA", (S, S), (255, 255, 255, 255)); note_white.putalpha(note.getchannel("A"))
+for dens, k in {"mdpi": 1, "hdpi": 1.5, "xhdpi": 2, "xxhdpi": 3, "xxxhdpi": 4}.items():
+    os.makedirs(f"{res}/drawable-{dens}", exist_ok=True)
+    n = round(24 * k)
+    note_white.resize((n, n), Image.LANCZOS).save(f"{res}/drawable-{dens}/ic_stat_morpion.png")
+
 splash = Image.open(f"{assets}/splash-2732.png").convert("RGB")
 def crop(w, h):
     W = H = 2732
