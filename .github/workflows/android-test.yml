@@ -34,7 +34,11 @@ jobs:
         run: |
           cd scripts/sentinelle
           npm ci --no-audit --no-fund
-          npx playwright install --with-deps chromium
+          # Playwright can't install its browsers on this runner's Ubuntu: the Google Chrome it ships will do
+          chrome="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || true)"
+          test -n "$chrome" || { echo "no Chrome on the runner"; exit 1; }
+          "$chrome" --version
+          echo "CHROME_PATH=$chrome" >> "$GITHUB_ENV"
 
       - name: Build the app
         env:
