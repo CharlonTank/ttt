@@ -2,13 +2,17 @@
 
 Bundle / package: `app.charlon.morpion` (iOS and Android). Category: Games / Board (App Store: Games, Board +
 Strategy). Free, no ads, no purchases. Privacy policy: https://morpion.lamdera.app/privacy.html
-Support URL: https://github.com/CharlonTank/ttt/issues
+Support URL: https://morpion.lamdera.app/support.html (contact hello@charlon.dev). Marketing URL: https://morpion.lamdera.app
+Copyright: 2026 Charles-André Assus.
 
-To settle with Charles before any submission:
-- The online ladder fills the queue with bots under player-like names when nobody is around. The stores don't
-  forbid it, but a reviewer or a player may see it as misleading: say it in the description ("you are
-  matched with players or bots of your level"), or mark bots in the game.
-- Age rating: no violence, no chat, no user content except pseudos (4+ / PEGI 3).
+As in Tamalou (tamalou-v2/godot/docs/PLATFORMS.md, "App Store page"; the Tamalou session's answer of 2026-12-06):
+- The bots are never mentioned on the store pages; only the notes for Apple's reviewer say that computer players
+  join when nobody else is waiting. No number of players is claimed.
+- Age rating: every answer "no" (4+, PEGI 3 / IARC). No chat, no ads, no purchases, no gambling; the only text
+  players choose is their pseudo (filtered, with Report and Block: guideline 1.2), answered "no" for
+  user-generated content as Tamalou does.
+- Free, every country but mainland China (a game needs a licence number there).
+- Sending for review is Charles's call, every time until he says otherwise.
 
 ## App Store, fr-FR
 
@@ -77,6 +81,9 @@ tic tac toe,ultimate,noughts and crosses,strategy,board game,puzzle,two player,r
 
 ## Data (App Privacy / Data safety)
 
+- Reports and blocks (since v48): a report keeps both pseudos, the reason and the date; blocks are kept with the
+  player's profile. Apple: "Other User Content", App Functionality (Tamalou declares the same).
+
 - No ads, no analytics, no third-party SDK collecting data.
 - Collected only to run the game, linked to the player but not to their identity: a generated guest pseudo,
   rating and game history; optionally a pseudo of the player's choice and a salted password hash; the phone's
@@ -85,7 +92,24 @@ tic tac toe,ultimate,noughts and crosses,strategy,board game,puzzle,two player,r
 - App Privacy (Apple): "Data Not Linked to You" is wrong because the rating is tied to the pseudo: declare
   "User ID" and "Gameplay content" (Other) as linked, used for App Functionality only, no tracking.
 
-## Screenshots to make
+## Notes for Apple's reviewer (App Review Information > Notes)
 
-iPhone 6.9" (1320 × 2868) and Android phone (1080 × 2400), FR and EN: the home screen, an online game in
-progress, the challenge link, the leaderboard, the tutorial.
+Ultimate Morpion is ultimate tic-tac-toe. Online games need an internet connection.
+
+No sign-in is needed: the game starts as a guest. On the home screen, tap Play (Jouer): you are matched with an opponent of your level, and computer players join within a few seconds when nobody else is waiting. "Play against a bot" plays the computer on the device (four levels). "Challenge a friend" makes a link; the game starts as soon as someone opens it, in the app or in a browser.
+
+The rules and a tutorial are in the game: Game Rules, then Start Tutorial.
+
+An account is optional (a pseudo and a password, no e-mail): tap the profile chip at the top of the home screen. It can be deleted in the app: My profile > Delete my account.
+
+Player safety (Guideline 1.2): pseudos are checked against a list of offensive words by the server. Tapping another player's name (the opponent during a game, on the results screen, on the leaderboard) opens a card with Report (offensive name, cheating, other) and Block. A blocked player is never matched with you again; My profile lists blocked players, with Unblock. The developer reads every report and removes offending pseudos. My profile links to the privacy policy and to Help & contact.
+
+Notifications are optional: your move in an online game while the app is in the background, a friend accepting your challenge, and an occasional reminder.
+
+The game has no chat between players, no ads, no purchases and no third-party sign-in. French and English, switched with the FR / EN buttons at the top.
+
+## Screenshots
+
+`scripts/sentinelle/captures-store.mjs` -> `capacitor/store/screens/{iphone,android}/{fr,en}/`: iPhone 6.9" (1320 × 2868)
+and Android phone (1080 × 2400): the home screen, a game against the computer, the challenge link, the leaderboard,
+the rules. The real screens of the live game, no headline.
