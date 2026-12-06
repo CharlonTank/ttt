@@ -118,6 +118,18 @@ type alias Translation =
     , lossesShort : String
     , inLeaderboard : String
     , leaderboardHowTo : String
+    , reportPlayer : String
+    , reportWhy : String
+    , reportOffensiveName : String
+    , reportCheating : String
+    , reportOther : String
+    , reportThanks : String
+    , blockPlayer : String
+    , unblockPlayer : String
+    , blockExplain : String
+    , blockedPlayers : String
+    , privacyLink : String
+    , supportLink : String
     }
 
 
@@ -239,6 +251,18 @@ translations lang =
             , lossesShort = "D"
             , inLeaderboard = "au classement"
             , leaderboardHowTo = "Joue 5 parties en ligne pour entrer au classement"
+            , reportPlayer = "Signaler"
+            , reportWhy = "Pourquoi le signaler ?"
+            , reportOffensiveName = "Pseudo offensant"
+            , reportCheating = "Triche"
+            , reportOther = "Autre"
+            , reportThanks = "Merci, c'est signalé. On regarde chaque signalement."
+            , blockPlayer = "Bloquer"
+            , unblockPlayer = "Débloquer"
+            , blockExplain = "Bloqué : tu ne tomberas plus contre ce joueur en ligne."
+            , blockedPlayers = "Joueurs bloqués"
+            , privacyLink = "Confidentialité"
+            , supportLink = "Aide et contact"
             }
 
         EN ->
@@ -356,6 +380,18 @@ translations lang =
             , lossesShort = "L"
             , inLeaderboard = "on the leaderboard"
             , leaderboardHowTo = "Play 5 online games to enter the leaderboard"
+            , reportPlayer = "Report"
+            , reportWhy = "Why report this player?"
+            , reportOffensiveName = "Offensive name"
+            , reportCheating = "Cheating"
+            , reportOther = "Other"
+            , reportThanks = "Thanks, it's reported. We look at every report."
+            , blockPlayer = "Block"
+            , unblockPlayer = "Unblock"
+            , blockExplain = "Blocked: you won't be matched with this player online again."
+            , blockedPlayers = "Blocked players"
+            , privacyLink = "Privacy"
+            , supportLink = "Help & contact"
             }
 
 

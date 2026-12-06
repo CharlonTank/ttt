@@ -214,6 +214,7 @@ register sessionId wantedName password model0 =
                             , signedIn = SeqDict.insert sessionId accountId model2.signedIn
                             , guests = SeqDict.remove sessionId model2.guests
                         }
+                            |> carryBlocks sessionId accountId
                 in
                 ( model3, Command.batch [ sendProfile sessionId model3, reply sessionId OpRegister Nothing ] )
 
@@ -264,6 +265,7 @@ login sessionId name password model =
                                 , signedIn = SeqDict.insert sessionId accountId model1.signedIn
                                 , guests = SeqDict.remove sessionId model1.guests
                             }
+                                |> carryBlocks sessionId accountId
                                 |> clearFailures name
                     in
                     ( model2, Command.batch [ sendProfile sessionId model2, reply sessionId OpLogin Nothing ] )
@@ -275,6 +277,29 @@ login sessionId name password model =
                         hash "unknown-pseudo" password
                 in
                 ( recordFailure name model, reply sessionId OpLogin (Just WrongCredentials) )
+
+
+{-| The players I blocked as a guest stay blocked once I sign in. -}
+carryBlocks : SessionId -> String -> BackendModel -> BackendModel
+carryBlocks sessionId accountId model =
+    case SeqDict.get (GuestKey sessionId) model.blocks of
+        Just fromGuest ->
+            let
+                mine =
+                    SeqDict.get (AccountKey accountId) model.blocks |> Maybe.withDefault []
+
+                added =
+                    List.filter (\b -> not (List.any (\m -> m.ref == b.ref) mine)) fromGuest
+            in
+            { model
+                | blocks =
+                    model.blocks
+                        |> SeqDict.remove (GuestKey sessionId)
+                        |> SeqDict.insert (AccountKey accountId) (List.take 200 (added ++ mine))
+            }
+
+        Nothing ->
+            model
 
 
 logout : SessionId -> BackendModel -> ( BackendModel, Cmd )
@@ -325,6 +350,8 @@ delete sessionId password model =
                             { model
                                 | accounts = SeqDict.remove accountId model.accounts
                                 , signedIn = SeqDict.filter (\_ id -> id /= accountId) model.signedIn
+                                , blocks = SeqDict.remove (AccountKey accountId) model.blocks
+                                , reports = List.filter (\r -> r.from /= AccountKey accountId) model.reports
                             }
                             devices
                             |> clearFailures account.profile.name

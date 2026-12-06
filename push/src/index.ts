@@ -9,6 +9,11 @@
 //             -> {"result": "sent" | "dead" | "failed", "status"?, "reason"?}
 //   "dead": the service will never deliver to this token again (app removed, token replaced): the backend forgets it.
 //
+//   POST /report        same authorization, {"name", "reason", "from", "target"}: a player's report (Ladder.report),
+//                       kept 30 days in KV until taken.
+//   POST /reports/take  same authorization -> {"reports": [...]}, removed once read: the PC's sentinel takes them every
+//                       hour and tells the developer on Telegram (scripts/sentinelle/sentinelle.mjs).
+//
 // APNs, token-based authentication (Apple's "Establishing a token-based connection to APNs"): a JWT signed ES256 with
 // the team's APNs key, {"alg": "ES256", "kid"}, {"iss": team, "iat"}; Apple refuses one older than an hour and one
 // renewed more often than every 20 minutes, so one is kept 45 minutes per isolate.
@@ -21,6 +26,7 @@ export interface Env {
   APNS_KEY_ID?: string;
   FCM_SERVICE_ACCOUNT?: string;
   PUSH_SECRET?: string;
+  REPORTS?: KVNamespace;
 }
 
 const TEAM_ID = 'ARMKV2N3T8';
@@ -48,17 +54,27 @@ export default {
         secret: Boolean(env.PUSH_SECRET),
       });
     }
-    if (request.method !== 'POST' || url.pathname !== '/send') {
+    if (request.method !== 'POST' || !['/send', '/report', '/reports/take'].includes(url.pathname)) {
       return json({ error: 'not found' }, 404);
     }
     if (!env.PUSH_SECRET || !(await sameSecret(request.headers.get('authorization') ?? '', `Bearer ${env.PUSH_SECRET}`))) {
       return json({ error: 'unauthorized' }, 401);
+    }
+    if (url.pathname === '/reports/take') {
+      return json({ reports: env.REPORTS ? await takeReports(env.REPORTS) : [] });
     }
     let note: Record<string, unknown>;
     try {
       note = await request.json();
     } catch {
       return json({ error: 'bad json' }, 400);
+    }
+    if (url.pathname === '/report') {
+      if (!env.REPORTS) return json({ result: 'failed', reason: 'no store' });
+      const clip = (v: unknown) => String(v ?? '').slice(0, 64);
+      const report = { name: clip(note.name), reason: clip(note.reason), from: clip(note.from), target: clip(note.target), at: new Date().toISOString() };
+      await env.REPORTS.put(`r:${Date.now()}:${crypto.randomUUID().slice(0, 8)}`, JSON.stringify(report), { expirationTtl: 30 * 24 * 3600 });
+      return json({ result: 'kept' });
     }
     if (note.env === 'fcm') {
       return json(env.FCM_SERVICE_ACCOUNT ? await sendFcm(env.FCM_SERVICE_ACCOUNT, note) : { result: 'failed', reason: 'no FCM key' });
@@ -69,6 +85,17 @@ export default {
     return json(await send(env, note));
   },
 };
+
+async function takeReports(store: KVNamespace): Promise<unknown[]> {
+  const list = await store.list({ prefix: 'r:' });
+  const reports: unknown[] = [];
+  for (const key of list.keys) {
+    const value = await store.get(key.name);
+    if (value) reports.push(JSON.parse(value));
+    await store.delete(key.name);
+  }
+  return reports;
+}
 
 async function sendFcm(serviceAccount: string, note: Record<string, unknown>): Promise<Record<string, unknown>> {
   const token = String(note.token ?? '');

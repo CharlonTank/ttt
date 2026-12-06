@@ -9,11 +9,13 @@
   @media (prefers-color-scheme: dark) { body { color: #e2e8f0; background: #1a202c; } a { color: #63b3ed; } }
   h1 { font-size: 1.5em; } h2 { font-size: 1.15em; margin-top: 1.6em; }
   hr { margin: 40px 0; border: 0; border-top: 1px solid #a0aec0; }
+  .back { display: inline-block; margin-bottom: 12px; }
 </style>
 </head>
 <body>
+<a class="back" href="/">← Retour au jeu</a>
 <h1>Ultimate Morpion : confidentialité</h1>
-<p>Dernière mise à jour : 4 décembre 2026. Ultimate Morpion est développé par Charles-André Assus.</p>
+<p>Dernière mise à jour : 6 décembre 2026. Ultimate Morpion est développé par Charles-André Assus.</p>
 
 <h2>Ce que le jeu garde</h2>
 <ul>
@@ -21,7 +23,8 @@
   <li><b>Si tu crées un compte</b> : ton pseudo et ton mot de passe, gardé seulement sous forme chiffrée (salé et haché), jamais en clair. Aucune adresse e-mail n'est demandée.</li>
   <li><b>Les parties en ligne</b> : les coups joués, gardés 24 heures après la fin de la partie.</li>
   <li><b>Un cookie de session</b>, pour te reconnaître quand tu reviens.</li>
-  <li><b>Si tu acceptes les notifications</b> dans l'appli iPhone : l'identifiant de notification de ton téléphone et ta langue, pour te prévenir quand c'est ton tour et de temps en temps pour ton classement. Tu peux les couper à tout moment dans les réglages de l'iPhone.</li>
+  <li><b>Si tu acceptes les notifications</b> dans l'appli iPhone ou Android : l'identifiant de notification de ton téléphone et ta langue, pour te prévenir quand c'est ton tour, quand un ami accepte ton défi, et de temps en temps pour ton classement. Tu peux les couper à tout moment dans les réglages du téléphone.</li>
+  <li><b>Les signalements et les blocages</b> : quand tu signales un joueur, on garde son pseudo, le tien, la raison et la date, pour qu'on puisse le lire et agir. Les joueurs que tu bloques sont gardés avec ton profil, pour ne plus te faire jouer contre eux.</li>
 </ul>
 <p>Ton pseudo et ton classement sont visibles des autres joueurs (adversaires, classement). Rien d'autre n'est montré.</p>
 
@@ -32,19 +35,20 @@
 </ul>
 
 <h2>Où sont les données</h2>
-<p>Le jeu tourne chez <a href="https://lamdera.com">Lamdera</a> (serveurs en Allemagne). Les notifications passent par un relais chez Cloudflare, puis par le service de notifications d'Apple ; ils ne reçoivent que le texte de la notification et l'identifiant du téléphone.</p>
+<p>Le jeu tourne chez <a href="https://lamdera.com">Lamdera</a> (serveurs en Allemagne). Les notifications passent par un relais chez Cloudflare, puis par le service de notifications d'Apple (iPhone) ou de Google (Android) ; ils ne reçoivent que le texte de la notification et l'identifiant du téléphone. Les signalements passent par ce même relais avant d'arriver au développeur.</p>
 
 <h2>Effacer ses données</h2>
-<p>Un compte s'efface depuis « Mon profil » dans le jeu. Un profil invité sans partie est effacé tout seul après 30 jours sans visite. Pour toute autre demande, écris-nous via <a href="https://github.com/CharlonTank/ttt/issues">github.com/CharlonTank/ttt</a>.</p>
+<p>Un compte s'efface depuis « Mon profil » dans le jeu. Un profil invité sans partie est effacé tout seul après 30 jours sans visite. Tu peux aussi demander l'effacement de tes données par e-mail à <a href="mailto:hello@charlon.dev">hello@charlon.dev</a>, en donnant ton pseudo. Aide et contact : <a href="/support.html">la page d'aide</a>.</p>
 
 <h2>Enfants</h2>
 <p>Le jeu ne demande ni nom réel, ni âge, ni e-mail, et ne vise pas spécialement les enfants de moins de 13 ans.</p>
 
 <hr>
 
-<h1 lang="en">Ultimate Morpion: privacy</h1>
+<a class="back" href="/" lang="en">← Back to the game</a>
+<h1 lang="en" id="en">Ultimate Morpion: privacy</h1>
 <div lang="en">
-<p>Last updated: December 4, 2026. Ultimate Morpion is developed by Charles-André Assus.</p>
+<p>Last updated: December 6, 2026. Ultimate Morpion is developed by Charles-André Assus.</p>
 
 <h2>What the game keeps</h2>
 <ul>
@@ -52,7 +56,8 @@
   <li><b>If you create an account</b>: your nickname and your password, stored only salted and hashed, never in clear. No e-mail address is asked.</li>
   <li><b>Online games</b>: the moves played, kept for 24 hours after the game ends.</li>
   <li><b>A session cookie</b>, to recognise you when you come back.</li>
-  <li><b>If you allow notifications</b> in the iPhone app: your phone's notification token and your language, to tell you when it's your turn and now and then about your rating. You can turn them off at any time in the iPhone's settings.</li>
+  <li><b>If you allow notifications</b> in the iPhone or Android app: your phone's notification token and your language, to tell you when it's your turn, when a friend accepts your challenge, and now and then about your rating. You can turn them off at any time in the phone's settings.</li>
+  <li><b>Reports and blocks</b>: when you report a player, we keep their nickname, yours, the reason and the date, so we can read it and act. The players you block are kept with your profile, so you are not matched with them again.</li>
 </ul>
 <p>Your nickname and rating are visible to other players (opponents, leaderboard). Nothing else is shown.</p>
 
@@ -63,10 +68,10 @@
 </ul>
 
 <h2>Where the data is</h2>
-<p>The game runs on <a href="https://lamdera.com">Lamdera</a> (servers in Germany). Notifications go through a relay on Cloudflare, then Apple's push service; they only receive the notification's text and the phone's token.</p>
+<p>The game runs on <a href="https://lamdera.com">Lamdera</a> (servers in Germany). Notifications go through a relay on Cloudflare, then Apple's (iPhone) or Google's (Android) push service; they only receive the notification's text and the phone's token. Reports go through the same relay before reaching the developer.</p>
 
 <h2>Deleting your data</h2>
-<p>An account is deleted from "My profile" in the game. A guest profile without games is deleted by itself after 30 days without a visit. For anything else, write to us through <a href="https://github.com/CharlonTank/ttt/issues">github.com/CharlonTank/ttt</a>.</p>
+<p>An account is deleted from "My profile" in the game. A guest profile without games is deleted by itself after 30 days without a visit. You can also ask for your data to be deleted by e-mail to <a href="mailto:hello@charlon.dev">hello@charlon.dev</a>, giving your nickname. Help and contact: <a href="/support.html#en">the help page</a>.</p>
 
 <h2>Children</h2>
 <p>The game asks for no real name, no age and no e-mail, and is not aimed specifically at children under 13.</p>

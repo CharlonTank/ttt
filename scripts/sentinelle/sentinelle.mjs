@@ -12,6 +12,8 @@
 // Ladder.abortBefore); a game against the bot on the device; the leaderboard; the notification relay.
 // Each run is appended to ~/.local/state/morpion-sentinelle.jsonl. Two failed runs in a row send one Telegram
 // message in the morpion thread, then nothing more until a run passes again.
+// With --alert it also takes the players' reports kept by the relay (POST /reports/take, the shared secret from the
+// PC's keychain), appends them to ~/.local/state/morpion-reports.jsonl and tells them on Telegram (morpion thread).
 
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
@@ -138,8 +140,28 @@ async function main() {
   mkdirSync(STATE_DIR, { recursive: true });
   appendFileSync(LOG, JSON.stringify(run) + '\n');
   if (args.includes('--json')) console.log(JSON.stringify(run));
-  if (args.includes('--alert')) alert();
+  if (args.includes('--alert')) {
+    alert();
+    await relayReports();
+  }
   process.exit(run.ok ? 0 : 1);
+}
+
+const REASONS = { 'offensive name': 'pseudo offensant', cheating: 'triche', other: 'autre' };
+
+async function relayReports() {
+  try {
+    const secret = execFileSync('security', ['find-generic-password', '-a', 'morpion', '-s', 'morpion-push-secret', '-w'], { encoding: 'utf8' }).trim();
+    const r = await fetch(RELAY + 'reports/take', { method: 'POST', headers: { authorization: `Bearer ${secret}` } });
+    const { reports = [] } = await r.json();
+    if (!reports.length) return;
+    for (const report of reports) appendFileSync(join(STATE_DIR, 'morpion-reports.jsonl'), JSON.stringify(report) + '\n');
+    const lines = reports.map((x) => `• « ${x.name} »${x.target === 'bot' ? ' (bot)' : ''} pour ${REASONS[x.reason] ?? x.reason}, signalé par ${x.from}`);
+    const text = (reports.length === 1 ? 'Un signalement dans Morpion' : `${reports.length} signalements dans Morpion`) + '\n' + lines.join('\n');
+    execFileSync('asp', ['telegram', 'send', '--session', 'morpion', '--text', text], { stdio: 'inherit' });
+  } catch (e) {
+    console.error('sentinelle: reports not relayed: ' + e.message);
+  }
 }
 
 // One Telegram message when two runs in a row failed, not again until a run passes.

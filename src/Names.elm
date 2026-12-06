@@ -75,6 +75,7 @@ forbidden : List String
 forbidden =
     [ "admin", "moderat", "morpion", "bot", "robot", "claude", "anthropic", "system", "official", "officiel", "staff", "support" ]
         ++ [ "fuck", "shit", "bitch", "nazi", "hitler", "salope", "connard", "encul", "negro", "nigg" ]
+        ++ [ "jackoff", "jack_off", "jack.off", "cunt", "whore", "slut", "porn", "pussy", "rapist", "merde", "putain", "batard", "bâtard", "pédé", "fdp", "ntm" ]
 
 
 casing : String -> Generator String
@@ -121,7 +122,7 @@ decorated =
                     "the_" ++ String.toLower name
 
                 2 ->
-                    String.toLower name ++ "_off"
+                    String.toLower name ++ "_gg"
 
                 _ ->
                     "Mr" ++ name

@@ -115,6 +115,7 @@ init url key =
                     Nothing ->
                         NoChallenge
             , linkCopied = False
+            , playerCard = Nothing
             }
 
         route =
@@ -841,6 +842,42 @@ update msg ({ localStorage } as model) =
         DismissChallenge ->
             ( { model | challenge = NoChallenge }, Command.none )
 
+        OpenPlayerCard ref name rating ->
+            if String.isEmpty ref then
+                ( model, Command.none )
+
+            else
+                ( { model | playerCard = Just { ref = ref, name = name, rating = rating, step = CardMain } }, Command.none )
+
+        ClosePlayerCard ->
+            ( { model | playerCard = Nothing }, Command.none )
+
+        ShowReportReasons ->
+            ( { model | playerCard = model.playerCard |> Maybe.map (\card -> { card | step = CardReasons }) }, Command.none )
+
+        ReportPlayer reason ->
+            case model.playerCard of
+                Just card ->
+                    ( { model | playerCard = Just { card | step = CardReported } }
+                    , Effect.Lamdera.sendToBackend (ReportPlayerToBackend card.ref reason)
+                    )
+
+                Nothing ->
+                    ( model, Command.none )
+
+        BlockPlayer on ->
+            case model.playerCard of
+                Just card ->
+                    ( setBlocked card.ref card.name on model
+                    , Effect.Lamdera.sendToBackend (BlockPlayerToBackend card.ref on)
+                    )
+
+                Nothing ->
+                    ( model, Command.none )
+
+        UnblockPlayer ref ->
+            ( setBlocked ref "" False model, Effect.Lamdera.sendToBackend (BlockPlayerToBackend ref False) )
+
         NativeEventReceived event ->
             case event of
                 NativeStatus info ->
@@ -1309,7 +1346,7 @@ view model =
                     ++ Debugger.view userConfig model
                     ++ [ case model.frontendGame of
                             Just (OnlineGame onlineGame) ->
-                                onlineGame.ending |> Maybe.map (viewOnlineResultModal userConfig model onlineGame.rated) |> Maybe.withDefault (text "")
+                                onlineGame.ending |> Maybe.map (viewOnlineResultModal userConfig model onlineGame.opponent onlineGame.rated) |> Maybe.withDefault (text "")
 
                             Just (OfflineGame offlineGame) ->
                                 offlineGame.gameResult |> Maybe.map (viewGameResultModal userConfig) |> Maybe.withDefault (text "")
@@ -1321,6 +1358,12 @@ view model =
 
                          else
                             text ""
+                       , case model.playerCard of
+                            Just card ->
+                                viewPlayerCard userConfig model card
+
+                            Nothing ->
+                                text ""
                        , case model.tutorialState of
                             Just tutorialState ->
                                 Tutorial.View.viewTutorialOverlay userConfig tutorialState
@@ -2087,7 +2130,18 @@ viewStatusOnline ({ t, c } as userConfig) model game =
                                 )
                             )
                         ]
-                        [ text seat.name ]
+                        [ if isMe || String.isEmpty seat.ref then
+                            text seat.name
+
+                          else
+                            span
+                                [ onClick (OpenPlayerCard seat.ref seat.name seat.rating)
+                                , style "cursor" "pointer"
+                                , style "text-decoration" "underline dotted"
+                                , style "text-underline-offset" "3px"
+                                ]
+                                [ text seat.name ]
+                        ]
                     , if not isMe && game.opponentAway then
                         span [ style "opacity" "0.6" ] [ text t.opponentAway ]
 
@@ -2856,8 +2910,8 @@ tierEmoji tier =
             "👑"
 
 
-viewOnlineResultModal : UserConfig -> FrontendModel -> Bool -> GameEnding -> Html FrontendMsg
-viewOnlineResultModal ({ t, c } as userConfig) model rated ending =
+viewOnlineResultModal : UserConfig -> FrontendModel -> SeatView -> Bool -> GameEnding -> Html FrontendMsg
+viewOnlineResultModal ({ t, c } as userConfig) model opponent rated ending =
     let
         delta =
             round ending.ratingAfter.value - round ending.ratingBefore.value
@@ -3005,6 +3059,24 @@ viewOnlineResultModal ({ t, c } as userConfig) model rated ending =
                            ]
                     )
                     [ text t.backToMenu ]
+                , if String.isEmpty opponent.ref then
+                    text ""
+
+                  else
+                    button
+                        [ onClick (OpenPlayerCard opponent.ref opponent.name opponent.rating)
+                        , Dom.idToAttribute (Dom.id "result-opponent")
+                        , style "background" "none"
+                        , style "border" "none"
+                        , style "color" c.text
+                        , style "opacity" "0.7"
+                        , style "font-family" "inherit"
+                        , style "font-size" "0.6em"
+                        , style "cursor" "pointer"
+                        , style "text-decoration" "underline dotted"
+                        , style "text-underline-offset" "3px"
+                        ]
+                        [ text (opponent.name ++ " · " ++ t.reportPlayer ++ " / " ++ t.blockPlayer) ]
                 ]
             ]
         ]
@@ -3233,9 +3305,67 @@ viewAccount ({ t, c } as userConfig) model =
                                 )
                             ]
                         ]
+                , if List.isEmpty me.blocked then
+                    text ""
+
+                  else
+                    div [ style "display" "flex", style "flex-direction" "column", style "gap" "6px", style "font-size" "0.65em", Dom.idToAttribute (Dom.id "blocked-players") ]
+                        (div [ style "opacity" "0.8" ] [ text t.blockedPlayers ]
+                            :: List.map
+                                (\b ->
+                                    div [ style "display" "flex", style "justify-content" "space-between", style "align-items" "center", style "gap" "8px" ]
+                                        [ span [ style "overflow" "hidden", style "text-overflow" "ellipsis", style "white-space" "nowrap" ] [ text b.name ]
+                                        , button
+                                            [ onClick (UnblockPlayer b.ref)
+                                            , style "background" "none"
+                                            , style "border" ("1px solid " ++ c.border)
+                                            , style "border-radius" "8px"
+                                            , style "padding" "4px 10px"
+                                            , style "color" c.text
+                                            , style "font-family" "inherit"
+                                            , style "font-size" "1em"
+                                            , style "cursor" "pointer"
+                                            ]
+                                            [ text t.unblockPlayer ]
+                                        ]
+                                )
+                                me.blocked
+                        )
                 , button (Button.secondary userConfig ++ [ onClick ReturnToMenu, Dom.idToAttribute (Dom.id "account-back") ]) [ text t.backToMenu ]
+                , viewLegalLinks userConfig model
                 ]
         )
+
+
+{-| The privacy policy and the help page, as Tamalou's Settings and Profile
+link them (App Store review). They open outside the game in the apps.
+-}
+viewLegalLinks : UserConfig -> FrontendModel -> Html FrontendMsg
+viewLegalLinks { t, c } model =
+    let
+        suffix =
+            case model.localStorage.language of
+                EN ->
+                    "#en"
+
+                FR ->
+                    ""
+
+        link htmlId href label =
+            a
+                [ Html.Attributes.href (href ++ suffix)
+                , target "_blank"
+                , rel "noopener"
+                , Dom.idToAttribute (Dom.id htmlId)
+                , style "color" c.text
+                , style "opacity" "0.7"
+                ]
+                [ text label ]
+    in
+    div [ style "display" "flex", style "justify-content" "center", style "gap" "16px", style "font-size" "0.6em" ]
+        [ link "privacy-link" "/privacy.html" t.privacyLink
+        , link "support-link" "/support.html" t.supportLink
+        ]
 
 
 viewModeTab : UserConfig -> Bool -> String -> FrontendMsg -> String -> Html FrontendMsg
@@ -3315,26 +3445,148 @@ viewProfileSummary { t, c } me =
         ]
 
 
+{-| The block shows at once; the backend's profile confirms it. -}
+setBlocked : String -> String -> Bool -> FrontendModel -> FrontendModel
+setBlocked ref name on model =
+    let
+        others me =
+            List.filter (\b -> b.ref /= ref) me.blocked
+    in
+    { model
+        | me =
+            model.me
+                |> Maybe.map
+                    (\me ->
+                        { me
+                            | blocked =
+                                if on then
+                                    { ref = ref, name = name } :: others me
+
+                                else
+                                    others me
+                        }
+                    )
+    }
+
+
+{-| Another player's card: their rating, Report (with a reason) and Block.
+Opened from the opponent's name in a game, the results and the leaderboard.
+-}
+viewPlayerCard : UserConfig -> FrontendModel -> PlayerCard -> Html FrontendMsg
+viewPlayerCard ({ t, c } as userConfig) model card =
+    let
+        blocked =
+            model.me
+                |> Maybe.map (.blocked >> List.any (\b -> b.ref == card.ref))
+                |> Maybe.withDefault False
+
+        tier =
+            Rating.tierFor card.rating
+
+        column =
+            div [ style "display" "flex", style "flex-direction" "column", style "gap" "10px" ]
+
+        note content =
+            div [ style "font-size" "0.65em", style "opacity" "0.8" ] [ text content ]
+
+        blockButton =
+            button
+                (Button.secondary userConfig
+                    ++ [ onClick (BlockPlayer (not blocked)), Dom.idToAttribute (Dom.id "block-button") ]
+                )
+                [ text
+                    (if blocked then
+                        t.unblockPlayer
+
+                     else
+                        t.blockPlayer
+                    )
+                ]
+
+        closeButton label =
+            button (Button.primary userConfig ++ [ onClick ClosePlayerCard, Dom.idToAttribute (Dom.id "player-card-close") ]) [ text label ]
+
+        reason htmlId label why =
+            button (Button.secondary userConfig ++ [ onClick (ReportPlayer why), Dom.idToAttribute (Dom.id htmlId) ]) [ text label ]
+    in
+    div (Modal.overlay ++ [ onClick ClosePlayerCard ])
+        [ div
+            (Modal.container c
+                ++ [ Html.Events.stopPropagationOn "click" (D.succeed ( NoOp, True ))
+                   , Dom.idToAttribute (Dom.id "player-card")
+                   , style "max-width" "340px"
+                   , style "width" "86%"
+                   , style "box-sizing" "border-box"
+                   , style "color" c.text
+                   ]
+            )
+            [ div [ style "font-size" "1.1em", style "overflow-wrap" "anywhere", Dom.idToAttribute (Dom.id "player-card-name") ] [ text card.name ]
+            , div [ style "font-size" "0.75em", style "opacity" "0.85", style "margin" "6px 0 16px" ]
+                [ text (tierEmoji tier ++ " " ++ tierName t tier ++ " · " ++ Rating.label card.rating) ]
+            , case card.step of
+                CardMain ->
+                    column
+                        [ if blocked then
+                            note t.blockExplain
+
+                          else
+                            text ""
+                        , button (Button.secondary userConfig ++ [ onClick ShowReportReasons, Dom.idToAttribute (Dom.id "report-button") ]) [ text t.reportPlayer ]
+                        , blockButton
+                        , closeButton t.close
+                        ]
+
+                CardReasons ->
+                    column
+                        [ note t.reportWhy
+                        , reason "report-offensive" t.reportOffensiveName OffensiveName
+                        , reason "report-cheating" t.reportCheating Cheating
+                        , reason "report-other" t.reportOther OtherReason
+                        , button (Button.secondary userConfig ++ [ onClick ClosePlayerCard ]) [ text t.cancelAbandon ]
+                        ]
+
+                CardReported ->
+                    column
+                        [ div [ style "font-size" "0.75em", Dom.idToAttribute (Dom.id "report-thanks") ] [ text t.reportThanks ]
+                        , if blocked then
+                            note t.blockExplain
+
+                          else
+                            text ""
+                        , blockButton
+                        , closeButton t.close
+                        ]
+            ]
+        ]
+
+
 viewLeaderboard : UserConfig -> FrontendModel -> Html FrontendMsg
 viewLeaderboard ({ t, c } as userConfig) model =
     let
         row r =
             tr
-                [ style "background-color"
+                ([ style "background-color"
                     (if r.isMe then
                         c.secondaryBackground
 
                      else
                         "transparent"
                     )
-                , style "font-weight"
+                 , style "font-weight"
                     (if r.isMe then
                         "bold"
 
                      else
                         "normal"
                     )
-                ]
+                 ]
+                    ++ (if r.isMe || String.isEmpty r.ref then
+                            []
+
+                        else
+                            [ onClick (OpenPlayerCard r.ref r.name r.rating), style "cursor" "pointer" ]
+                       )
+                )
                 [ td [ style "padding" "6px 4px", style "text-align" "right", style "opacity" "0.7" ] [ text (String.fromInt r.rank) ]
                 , td [ style "padding" "6px 4px" ] [ text (tierEmoji (Rating.tierFor r.rating)) ]
                 , td

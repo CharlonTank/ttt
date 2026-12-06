@@ -131,6 +131,48 @@ type alias FrontendModel =
     , pushPrompt : Bool
     , challenge : ChallengeView
     , linkCopied : Bool
+    , playerCard : Maybe PlayerCard
+    }
+
+
+{-| Another player's card, opened by tapping their name (the opponent, the
+results, the leaderboard): Report and Block, as in Tamalou (App Store
+guideline 1.2). `ref` is the player's public reference (Ladder.refOf).
+-}
+type alias PlayerCard =
+    { ref : String
+    , name : String
+    , rating : Rating
+    , step : PlayerCardStep
+    }
+
+
+type PlayerCardStep
+    = CardMain
+    | CardReasons
+    | CardReported
+
+
+type ReportReason
+    = OffensiveName
+    | Cheating
+    | OtherReason
+
+
+{-| A player I blocked: never paired with me again by the ladder. -}
+type alias BlockedPlayer =
+    { ref : String
+    , name : String
+    }
+
+
+type alias Report =
+    { from : PlayerKey
+    , fromName : String
+    , target : PlayerKey
+    , name : String
+    , reason : ReportReason
+    , at : Effect.Time.Posix
     }
 
 
@@ -382,6 +424,7 @@ type alias FrontendOnlineGame =
 type alias SeatView =
     { name : String
     , rating : Rating
+    , ref : String
     }
 
 
@@ -417,6 +460,7 @@ type alias MyProfile =
     , losses : Int
     , signedIn : Bool
     , rank : Maybe Int
+    , blocked : List BlockedPlayer
     }
 
 
@@ -426,6 +470,7 @@ type alias LeaderboardRow =
     , rating : Rating
     , games : Int
     , isMe : Bool
+    , ref : String
     }
 
 
@@ -450,6 +495,8 @@ type alias BackendModel =
     , pushDevices : SeqDict SessionId PushDevice
     , remindersSent : SeqDict PlayerKey Int
     , challenges : SeqDict String Challenge
+    , blocks : SeqDict PlayerKey (List BlockedPlayer)
+    , reports : List Report
     }
 
 
@@ -520,6 +567,12 @@ type FrontendMsg
     | ShareChallenge String
     | CancelChallenge
     | DismissChallenge
+    | OpenPlayerCard String String Rating
+    | ClosePlayerCard
+    | ShowReportReasons
+    | ReportPlayer ReportReason
+    | BlockPlayer Bool
+    | UnblockPlayer String
 
 
 type FirstPlayer
@@ -556,6 +609,8 @@ type ToBackend
     | CreateChallengeToBackend
     | CancelChallengeToBackend
     | AcceptChallengeToBackend String
+    | ReportPlayerToBackend String ReportReason
+    | BlockPlayerToBackend String Bool
 
 
 type BackendMsg

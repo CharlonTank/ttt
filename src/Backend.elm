@@ -54,6 +54,8 @@ init =
       , pushDevices = SeqDict.empty
       , remindersSent = SeqDict.empty
       , challenges = SeqDict.empty
+      , blocks = SeqDict.empty
+      , reports = []
       }
     , Command.none
     )
@@ -145,3 +147,9 @@ updateFromFrontend sessionId clientId msg model =
 
         AcceptChallengeToBackend code ->
             Ladder.acceptChallenge sessionId code model
+
+        ReportPlayerToBackend ref reason ->
+            Ladder.report sessionId ref reason model
+
+        BlockPlayerToBackend ref on ->
+            Ladder.block sessionId ref on model

@@ -5,11 +5,14 @@
 //   npx wrangler secret put APNS_KEY       # the team's APNs key (.p8 text)
 //   npx wrangler secret put APNS_KEY_ID    # its key id
 //   npx wrangler secret put PUSH_SECRET    # shared with the Lamdera backend (Env.pushSecret, dashboard > Config)
+//   npx wrangler secret put FCM_SERVICE_ACCOUNT  # the Firebase service account's JSON key (Android)
+// REPORTS: the players' reports, kept until the PC's sentinel takes them (POST /reports/take).
 {
   "name": "morpion-push",
   "account_id": "4264086f989cabc42c0338c3ff9e1eb0",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
   "workers_dev": true,
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+  "kv_namespaces": [{ "binding": "REPORTS", "id": "3bc173234ef346aa8a6d17968b35308c" }]
 }

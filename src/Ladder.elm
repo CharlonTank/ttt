@@ -1,6 +1,7 @@
 module Ladder exposing
     ( abandon
     , acceptChallenge
+    , block
     , cancelChallenge
     , createChallenge
     , connected
@@ -16,8 +17,11 @@ module Ladder exposing
     , move
     , myProfile
     , profileMessage
+    , refOf
+    , report
     , sessionsOf
     , takenNames
+    , toFrontendGame
     , tick
     , botMoveDue
     , rename
@@ -36,6 +40,7 @@ gone, loses the game.
 -}
 
 import Bot
+import Crypto.Hash
 import Duration
 import Effect.Command as Command exposing (BackendOnly, Command)
 import Effect.Lamdera exposing (ClientId, SessionId)
@@ -99,6 +104,28 @@ keyOf sessionId model =
             GuestKey sessionId
 
 
+{-| A player's public reference, what the app gets to name another player (a
+report, a block): a hash of who they are, so a guest's session id never
+leaves the server, and nothing tells a bot from a person.
+-}
+refOf : PlayerKey -> String
+refOf key =
+    Crypto.Hash.sha256
+        ("morpion-player:"
+            ++ (case key of
+                    GuestKey sessionId ->
+                        "g:" ++ Effect.Lamdera.sessionIdToString sessionId
+
+                    AccountKey accountId ->
+                        "a:" ++ accountId
+
+                    BotKey botId ->
+                        "b:" ++ botId
+               )
+        )
+        |> String.left 24
+
+
 nowMs : BackendModel -> Int
 nowMs model =
     Effect.Time.posixToMillis model.now
@@ -145,7 +172,7 @@ freshPseudo model =
                 ( name, m2 ) =
                     roll Names.pseudo m
             in
-            if not (Set.member (String.toLower name) taken) || tries > 20 then
+            if (Names.isAcceptable name && not (Set.member (String.toLower name) taken)) || tries > 20 then
                 ( name, m2 )
 
             else
@@ -242,7 +269,11 @@ myProfile sessionId model =
     , draws = profile.draws
     , losses = profile.losses
     , signedIn = SeqDict.member sessionId model.signedIn
-    , rank = (leaderboard sessionId model).me |> Maybe.map .rank
+    , rank =
+        leaderboardEntries model
+            |> List.Extra.findIndex (\( k, _ ) -> k == key)
+            |> Maybe.map ((+) 1)
+    , blocked = blocksOf key model
     }
 
 
@@ -497,7 +528,7 @@ compatible model a b =
         gap =
             abs ((profileOf a.player model).rating.value - (profileOf b.player model).rating.value)
     in
-    a.player /= b.player && gap <= toFloat window
+    a.player /= b.player && gap <= toFloat window && not (eitherBlocked a.player b.player model)
 
 
 matchmake : BackendModel -> ( BackendModel, Cmd )
@@ -608,9 +639,17 @@ pickBot key model =
                             game.x.player
                     )
 
+        blocked =
+            blocksOf key model |> List.map .ref |> Set.fromList
+
         free =
             SeqDict.toList model.bots
-                |> List.filter (\( botId, _ ) -> not (Set.member botId busy) && lastOpponent /= Just (BotKey botId))
+                |> List.filter
+                    (\( botId, _ ) ->
+                        not (Set.member botId busy)
+                            && (lastOpponent /= Just (BotKey botId))
+                            && (Set.isEmpty blocked || not (Set.member (refOf (BotKey botId)) blocked))
+                    )
 
         ( reach, model2 ) =
             roll (Random.float 60 160) model
@@ -931,8 +970,8 @@ toFrontendGame key game =
                 ( game.o, game.x )
     in
     { id = game.id
-    , me = { name = mine.name, rating = mine.ratingBefore }
-    , opponent = { name = theirs.name, rating = theirs.ratingBefore }
+    , me = { name = mine.name, rating = mine.ratingBefore, ref = "" }
+    , opponent = { name = theirs.name, rating = theirs.ratingBefore, ref = refOf theirs.player }
     , boards = game.play.boards
     , currentPlayer = game.play.currentPlayer
     , selfSide = side
@@ -1415,8 +1454,26 @@ prune model =
 -- LEADERBOARD
 
 
+{-| Everybody seen within the week with enough games for a settled rating,
+best first.
+-}
+leaderboardEntries : BackendModel -> List ( PlayerKey, PlayerProfile )
+leaderboardEntries model =
+    let
+        recent profile =
+            nowMs model - Effect.Time.posixToMillis profile.lastSeen < leaderboardWindowMs
+    in
+    (List.map (\( id, account ) -> ( AccountKey id, account.profile )) (SeqDict.toList model.accounts)
+        ++ List.map (\( id, profile ) -> ( GuestKey id, profile )) (SeqDict.toList model.guests)
+        ++ List.map (\( id, bot ) -> ( BotKey id, bot.profile )) (SeqDict.toList model.bots)
+    )
+        |> List.filter (\( _, profile ) -> Rating.isLeaderboardEligible profile.games profile.rating && recent profile)
+        |> List.sortBy (\( _, profile ) -> -profile.rating.value)
+
+
 {-| The top 100 of players seen in the last 7 days with a settled rating (or
-5 games), and my own row wherever I stand.
+5 games), and my own row wherever I stand. Each row but mine carries the
+player's reference, for their card.
 -}
 leaderboard : SessionId -> BackendModel -> Leaderboard
 leaderboard sessionId model =
@@ -1424,35 +1481,142 @@ leaderboard sessionId model =
         me =
             keyOf sessionId model
 
-        recent profile =
-            nowMs model - Effect.Time.posixToMillis profile.lastSeen < leaderboardWindowMs
-
-        entries =
-            (List.map (\( id, account ) -> ( AccountKey id, account.profile )) (SeqDict.toList model.accounts)
-                ++ List.map (\( id, profile ) -> ( GuestKey id, profile )) (SeqDict.toList model.guests)
-                ++ List.map (\( id, bot ) -> ( BotKey id, bot.profile )) (SeqDict.toList model.bots)
-            )
-                |> List.filter (\( _, profile ) -> Rating.isLeaderboardEligible profile.games profile.rating && recent profile)
-                |> List.sortBy (\( _, profile ) -> -profile.rating.value)
-
         rows =
             List.indexedMap
                 (\index ( key, profile ) ->
-                    { rank = index + 1
-                    , name = profile.name
-                    , rating = profile.rating
-                    , games = profile.games
-                    , isMe = key == me
-                    }
+                    ( key
+                    , { rank = index + 1
+                      , name = profile.name
+                      , rating = profile.rating
+                      , games = profile.games
+                      , isMe = key == me
+                      , ref = ""
+                      }
+                    )
                 )
-                entries
+                (leaderboardEntries model)
+
+        withRef ( key, row ) =
+            if row.isMe then
+                row
+
+            else
+                { row | ref = refOf key }
+    in
+    { top = List.filter (\( _, row ) -> row.rank <= 100) rows |> List.map withRef
+    , me = List.Extra.find (Tuple.second >> .isMe) rows |> Maybe.map Tuple.second
+    }
+
+
+
+-- REPORT AND BLOCK (App Store guideline 1.2, as in Tamalou)
+
+
+blocksOf : PlayerKey -> BackendModel -> List BlockedPlayer
+blocksOf key model =
+    SeqDict.get key model.blocks |> Maybe.withDefault []
+
+
+eitherBlocked : PlayerKey -> PlayerKey -> BackendModel -> Bool
+eitherBlocked a b model =
+    let
+        blocks who other =
+            case SeqDict.get who model.blocks of
+                Just list ->
+                    List.any (\blocked -> blocked.ref == refOf other) list
+
+                Nothing ->
+                    False
+    in
+    blocks a b || blocks b a
+
+
+{-| The player a reference names, among those the app can show: the opponents
+of my games (live and of the last day) and the leaderboard.
+-}
+resolveRef : PlayerKey -> String -> BackendModel -> Maybe PlayerKey
+resolveRef me ref model =
+    let
+        opponents =
+            (SeqDict.values model.games ++ SeqDict.values model.finishedGames)
+                |> List.filterMap
+                    (\game ->
+                        if game.x.player == me then
+                            Just game.o.player
+
+                        else if game.o.player == me then
+                            Just game.x.player
+
+                        else
+                            Nothing
+                    )
+    in
+    (opponents ++ List.map Tuple.first (leaderboardEntries model))
+        |> List.Extra.find (\key -> key /= me && refOf key == ref)
+
+
+{-| A report is kept, and goes to the developer through the notification relay
+(push/ keeps it until the PC's sentinel relays it to Telegram).
+-}
+report : SessionId -> String -> ReportReason -> BackendModel -> ( BackendModel, Cmd )
+report sessionId ref reason model =
+    let
+        me =
+            keyOf sessionId model
+    in
+    case resolveRef me ref model of
+        Just target ->
+            let
+                entry =
+                    { from = me
+                    , fromName = (profileOf me model).name
+                    , target = target
+                    , name = (profileOf target model).name
+                    , reason = reason
+                    , at = model.now
+                    }
+            in
+            ( { model | reports = List.take 500 (entry :: model.reports) }, Push.relayReport entry )
+
+        Nothing ->
+            ( model, Command.none )
+
+
+{-| Block (True) or unblock (False): a blocked player is never paired with me
+again by the ladder (Tamalou: "never seated with you again"). Unblocking only
+needs the reference, from my own list.
+-}
+block : SessionId -> String -> Bool -> BackendModel -> ( BackendModel, Cmd )
+block sessionId ref on model =
+    let
+        me =
+            keyOf sessionId model
 
         mine =
-            List.Extra.find .isMe rows
+            blocksOf me model
+
+        model2 =
+            if on then
+                case resolveRef me ref model of
+                    Just target ->
+                        if List.any (\b -> b.ref == ref) mine then
+                            model
+
+                        else
+                            { model | blocks = SeqDict.insert me (List.take 200 ({ ref = ref, name = (profileOf target model).name } :: mine)) model.blocks }
+
+                    Nothing ->
+                        model
+
+            else
+                case List.filter (\b -> b.ref /= ref) mine of
+                    [] ->
+                        { model | blocks = SeqDict.remove me model.blocks }
+
+                    rest ->
+                        { model | blocks = SeqDict.insert me rest model.blocks }
     in
-    { top = List.filter (\row -> row.rank <= 100) rows
-    , me = mine
-    }
+    ( model2, notifyProfile me model2 )
 
 
 

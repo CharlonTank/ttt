@@ -1,4 +1,4 @@
-module Push exposing (Note, answered, challengeNote, forgetVisit, register, reminderNote, sendToSessions, turnNote)
+module Push exposing (Note, answered, challengeNote, forgetVisit, register, relayReport, reminderNote, sendToSessions, turnNote)
 
 {-| Notifications on the phones of the iPhone and Android app. A device that
 allowed them sends its token (RegisterPushToBackend): Apple's (APNs, hex) or
@@ -121,6 +121,58 @@ send sessionId device note =
                         ]
                     )
             , expect = Effect.Http.expectJson (Result.toMaybe >> PushAnswered sessionId device.token) (D.field "result" D.string)
+            , timeout = Just (Duration.seconds 20)
+            , tracker = Nothing
+            }
+
+
+{-| A player's report goes to the relay (POST /report), which keeps it until
+the PC's sentinel takes it and tells the developer on Telegram.
+-}
+relayReport : Report -> Cmd
+relayReport entry =
+    if String.isEmpty Env.pushSecret then
+        Command.none
+
+    else
+        Effect.Http.request
+            { method = "POST"
+            , headers = [ Effect.Http.header "authorization" ("Bearer " ++ Env.pushSecret) ]
+            , url = String.replace "/send" "/report" relay
+            , body =
+                Effect.Http.jsonBody
+                    (E.object
+                        [ ( "name", E.string entry.name )
+                        , ( "reason"
+                          , E.string
+                                (case entry.reason of
+                                    OffensiveName ->
+                                        "offensive name"
+
+                                    Cheating ->
+                                        "cheating"
+
+                                    OtherReason ->
+                                        "other"
+                                )
+                          )
+                        , ( "from", E.string entry.fromName )
+                        , ( "target"
+                          , E.string
+                                (case entry.target of
+                                    AccountKey _ ->
+                                        "account"
+
+                                    GuestKey _ ->
+                                        "guest"
+
+                                    BotKey _ ->
+                                        "bot"
+                                )
+                          )
+                        ]
+                    )
+            , expect = Effect.Http.expectWhatever (\_ -> NoOpBackendMsg)
             , timeout = Just (Duration.seconds 20)
             , tracker = Nothing
             }

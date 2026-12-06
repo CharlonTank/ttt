@@ -32,6 +32,7 @@ suite =
         , describe "Names" nameTests
         , describe "Ladder" ladderTests
         , describe "Accounts" accountTests
+        , describe "Report and block" safetyTests
         , describe "Notifications" pushTests
         , describe "Friend challenges" challengeTests
         , describe "End to end" (List.map Effect.Test.toTest endToEndTests)
@@ -417,6 +418,106 @@ sideOfS0 game =
 
     else
         O
+
+
+
+-- REPORT AND BLOCK
+
+
+{-| s0 and s1 met: s0 left early, the game is over (aborted). -}
+afterAGame : BackendModel
+afterAGame =
+    case theGame twoInAGame of
+        Just game ->
+            Ladder.abandon s0 game.id twoInAGame |> drop
+
+        Nothing ->
+            twoInAGame
+
+
+bothJoin : BackendModel -> BackendModel
+bothJoin model =
+    model |> Ladder.join s0 |> drop |> Ladder.join s1 |> drop
+
+
+safetyTests : List Test
+safetyTests =
+    let
+        blocked =
+            fromFrontend s0 (BlockPlayerToBackend (Ladder.refOf (GuestKey s1)) True) afterAGame
+    in
+    [ test "a player's reference never shows their session, and the game gives the opponent's" <|
+        \_ ->
+            let
+                ref =
+                    Ladder.refOf (GuestKey s1)
+
+                sentToS0 =
+                    theGame twoInAGame |> Maybe.map (\game -> (Ladder.toFrontendGame (GuestKey s0) game).opponent.ref)
+            in
+            ( String.length ref, String.contains "session" ref, sentToS0 == Just ref )
+                |> Expect.equal ( 24, False, True )
+    , test "a blocked player is never paired with the one who blocked them" <|
+        \_ ->
+            bothJoin blocked
+                |> (\model -> ( SeqDict.size model.games, List.length model.queue, List.map .name (Ladder.myProfile s0 model).blocked ))
+                |> Expect.equal ( 0, 2, [ (Ladder.myProfile s1 afterAGame).name ] )
+    , test "unblocking lets them meet again" <|
+        \_ ->
+            blocked
+                |> fromFrontend s0 (BlockPlayerToBackend (Ladder.refOf (GuestKey s1)) False)
+                |> bothJoin
+                |> (\model -> ( SeqDict.size model.games, (Ladder.myProfile s0 model).blocked ))
+                |> Expect.equal ( 1, [] )
+    , test "a blocked bot never takes the seat" <|
+        \_ ->
+            let
+                withBots =
+                    Ladder.tick (Effect.Time.millisToPosix t0) twoConnected |> drop
+
+                ( kept, others ) =
+                    case SeqDict.keys withBots.bots of
+                        first :: rest ->
+                            ( first, rest )
+
+                        [] ->
+                            ( "", [] )
+
+                model =
+                    { withBots | blocks = SeqDict.singleton (GuestKey s0) (List.map (\id -> { ref = Ladder.refOf (BotKey id), name = id }) others) }
+                        |> Ladder.join s0
+                        |> drop
+                        |> (\m -> Ladder.tick (Effect.Time.millisToPosix (t0 + 11500)) m)
+                        |> drop
+            in
+            theGame model
+                |> Maybe.map (\game -> List.member (BotKey kept) [ game.x.player, game.o.player ])
+                |> Expect.equal (Just True)
+    , test "a report names a player the reporter met, and is kept; an unknown reference is ignored" <|
+        \_ ->
+            let
+                reported =
+                    afterAGame
+                        |> fromFrontend s0 (ReportPlayerToBackend (Ladder.refOf (GuestKey s1)) OffensiveName)
+                        |> fromFrontend s0 (ReportPlayerToBackend "unknown" Cheating)
+            in
+            List.map (\r -> ( r.target, r.name, r.reason )) reported.reports
+                |> Expect.equal [ ( GuestKey s1, (Ladder.myProfile s1 afterAGame).name, OffensiveName ) ]
+    , test "the players blocked as a guest stay blocked once signed in, and go with the account" <|
+        \_ ->
+            let
+                registered =
+                    Accounts.register s0 "Charlon" "secret1" blocked |> drop
+
+                deleted =
+                    Accounts.delete s0 "secret1" registered |> drop
+            in
+            ( List.length (Ladder.myProfile s0 registered).blocked
+            , SeqDict.member (GuestKey s0) registered.blocks
+            , SeqDict.size deleted.blocks
+            )
+                |> Expect.equal ( 1, False, 0 )
+    ]
 
 
 
