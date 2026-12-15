@@ -23,8 +23,10 @@ xcrun simctl boot "$UDID" 2>/dev/null || true
 xcrun simctl bootstatus "$UDID" -b > /dev/null
 
 (cd "$CAP" && npx cap sync ios > /dev/null)
+# Built as the newest build there is (9999): an older number gets the game's "New update" window over the whole
+# screen (src/AppVersions.elm), and the tests can't reach Play (16/12: test2 failed so, once the App Store had build 2)
 xcodebuild -project "$CAP/ios/App/App.xcodeproj" -scheme App -configuration Release -sdk iphonesimulator \
-  -destination "id=$UDID" -derivedDataPath "$DD" CODE_SIGNING_ALLOWED=NO -quiet build
+  -destination "id=$UDID" -derivedDataPath "$DD" CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=9999 -quiet build
 xcrun simctl terminate "$UDID" app.charlon.morpion 2>/dev/null || true
 xcrun simctl install "$UDID" "$DD/Build/Products/Release-iphonesimulator/App.app"
 echo "[iphone] app installed"
