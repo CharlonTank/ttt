@@ -62,8 +62,22 @@ exports.init = async function (app) {
     return installed;
   }
 
+  // Sign in with Apple: the iPhone app's own plugin (capacitor/ios/App/App/AppDelegate.swift), in builds from 4 on
+  const hasApple = () =>
+    cap.getPlatform() === 'ios' &&
+    ((typeof cap.isPluginAvailable === 'function' && cap.isPluginAvailable('AppleSignIn')) ||
+      (Array.isArray(cap.PluginHeaders) && cap.PluginHeaders.some((h) => h && h.name === 'AppleSignIn')));
+
   async function status(push) {
-    send({ kind: 'native', platform: cap.getPlatform(), push: push, notNow: num('pushNotNow'), askedAt: num('pushAskedAt'), app: await installedApp() });
+    send({
+      kind: 'native',
+      platform: cap.getPlatform(),
+      push: push,
+      notNow: num('pushNotNow'),
+      askedAt: num('pushAskedAt'),
+      app: await installedApp(),
+      apple: hasApple(),
+    });
     if (push === 'granted') {
       listen();
       channel().then(() =>
@@ -147,24 +161,65 @@ exports.init = async function (app) {
       this.quietUntil = now + this.QUIET_MS;
       return true;
     },
+    // What the feedback carries about the motion (Charles 16/12: « Le secouage ne marche plus »): enough to see why
+    // a shake did nothing on his phone when the simulator's works.
+    permission: 'pas demandée',
+    events: 0,
+    strongest: [],
+    shakes: 0,
+    captureMs: -1,
+    note(m, now) {
+      this.events++;
+      this.strongest.push([now, m]);
+      while (this.strongest.length && now - this.strongest[0][0] > 10000) this.strongest.shift();
+    },
+    diag() {
+      const max = this.strongest.reduce((a, s) => Math.max(a, s[1]), 0);
+      return [
+        `écoute ${this.listening ? 'oui' : 'non'}`,
+        `permission ${this.permission}`,
+        `${this.events} mesures`,
+        `repos ${this.rest.toFixed(1)}`,
+        `plus forte (10 s) ${max.toFixed(1)}, seuil ${(this.rest * this.JOLT).toFixed(1)}`,
+        `${this.shakes} secousses`,
+        this.captureMs >= 0 ? `capture ${this.captureMs} ms` : 'pas de capture',
+        this.busy ? 'capture en cours' : '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+    },
     listen() {
       if (this.listening) return;
       this.listening = true;
       window.addEventListener('devicemotion', (e) => {
-        if (this.feed(e.accelerationIncludingGravity, Date.now())) this.shaken();
+        const a = e.accelerationIncludingGravity;
+        const now = Date.now();
+        if (a) this.note(Math.hypot(a.x || 0, a.y || 0, a.z || 0), now);
+        if (this.feed(a, now)) this.shaken();
       });
     },
     async shaken() {
       if (this.busy || document.getElementById('feedback')) return;
       this.busy = true;
-      const shot = await capture();
-      this.busy = false;
+      this.shakes++;
+      const started = Date.now();
+      let shot = '';
+      try {
+        shot = await capture();
+      } finally {
+        this.busy = false;
+        this.captureMs = Date.now() - started;
+      }
       send({ kind: 'shake', shot });
+      send({ kind: 'diag', text: this.diag() });
     },
     start() {
       const D = window.DeviceMotionEvent;
       if (!D) return;
-      if (typeof D.requestPermission !== 'function') return this.listen();
+      if (typeof D.requestPermission !== 'function') {
+        this.permission = 'sans demande';
+        return this.listen();
+      }
       const off = () => {
         document.removeEventListener('touchend', ask, true);
         document.removeEventListener('click', ask, true);
@@ -174,12 +229,16 @@ exports.init = async function (app) {
         this.asked++;
         D.requestPermission()
           .then((r) => {
+            this.permission = String(r);
             if (r === 'granted') {
               this.listen();
               off();
             }
           })
-          .catch((e) => console.log('[native] motion', e));
+          .catch((e) => {
+            this.permission = 'erreur ' + String((e && e.message) || e).slice(0, 60);
+            console.log('[native] motion', e);
+          });
       };
       document.addEventListener('touchend', ask, true);
       document.addEventListener('click', ask, true);
@@ -189,7 +248,12 @@ exports.init = async function (app) {
   // The screen as it is, a JPEG 900 px high (public/vendor/modern-screenshot.mjs, loaded only now). A slow picture
   // doesn't stop the player: after CAPTURE_MS the window opens without it.
   const CAPTURE_MS = 2500;
-  async function capture() {
+  function capture() {
+    // One deadline for everything, the module's download included: a stalled download kept every later shake
+    // waiting for good (shake.busy)
+    return Promise.race([takePicture(), new Promise((resolve) => setTimeout(resolve, CAPTURE_MS + 1500, ''))]);
+  }
+  async function takePicture() {
     try {
       const { domToJpeg } = await import('/vendor/modern-screenshot.mjs');
       const paper =
@@ -275,6 +339,22 @@ exports.init = async function (app) {
       case 'haptic':
         cap.nativePromise('Haptics', 'impact', { style: msg.style || 'MEDIUM' }).catch(() => {});
         break;
+      case 'diag':
+        send({ kind: 'diag', text: shake.diag() });
+        break;
+      case 'appleSignIn': {
+        // Apple's sheet; the identity token goes to the server, which has the relay check it
+        const op = msg.op || 'in';
+        try {
+          const r = await cap.nativePromise('AppleSignIn', 'authorize', {});
+          if (r && r.identityToken) send({ kind: 'apple', op, token: String(r.identityToken) });
+          else send({ kind: 'appleFailed', op, error: 'no token' });
+        } catch (e) {
+          const code = String((e && (e.code || e.message)) || e || '');
+          send({ kind: 'appleFailed', op, error: /cancel/i.test(code) ? 'canceled' : code });
+        }
+        break;
+      }
     }
   });
 };

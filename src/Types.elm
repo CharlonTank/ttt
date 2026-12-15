@@ -78,6 +78,19 @@ type AccountOp
     | OpLogout
     | OpDelete
     | OpRename
+    | OpApple
+    | OpSetPassword
+
+
+{-| Sign in with Apple, in the iPhone app (as in Tamalou, owner 15/12/2026: « je
+veux comme @tamalou une connection Apple »). AppleIn: the account holding this
+Apple id, else this device's account gets it, else this guest becomes an
+account reached with Apple. AppleDelete: a fresh token of the account's own
+Apple id erases an account that has no password.
+-}
+type AppleOp
+    = AppleIn
+    | AppleDelete
 
 
 type AccountError
@@ -89,6 +102,12 @@ type AccountError
     | Busy
     | AlreadySignedIn
     | NotSignedIn
+      -- Apple's token could not be checked (or the relay is not set)
+    | AppleFailed
+      -- this account holds another Apple id
+    | OtherApple
+      -- this Apple id belongs to another account (sign out, then in with Apple)
+    | AppleElsewhere
 
 
 type alias AccountForm =
@@ -151,6 +170,7 @@ type alias FeedbackForm =
     { text : String
     , shot : String
     , sketch : String
+    , motion : String
     , step : FeedbackStep
     }
 
@@ -259,6 +279,7 @@ type alias NativeInfo =
     , notNow : Int
     , askedAt : Int
     , app : NativeApp
+    , apple : Bool
     }
 
 
@@ -288,6 +309,9 @@ type NativeEvent
     | NativePushOpened String
     | NativeCopied
     | NativeShake String
+    | NativeDiag String
+    | NativeApple AppleOp String
+    | NativeAppleFailed AppleOp String
     | NativeUnknown
 
 
@@ -423,6 +447,8 @@ type StoredPassword
     = Salted PasswordHash
       -- Accounts made before v37 (e-mail + unsalted SHA-256); upgraded at the next login
     | LegacySha256 String
+      -- An account made with Apple: no password until one is chosen
+    | NoPassword
 
 
 type alias Account =
@@ -550,6 +576,8 @@ type alias MyProfile =
     , rank : Maybe Int
     , blocked : List BlockedPlayer
     , admin : Bool
+    , apple : Bool
+    , hasPassword : Bool
     }
 
 
@@ -590,6 +618,7 @@ type alias BackendModel =
     , nextFeedbackId : Int
     , trusted : List String
     , admins : List String
+    , appleIds : SeqDict String String
     }
 
 
@@ -650,6 +679,8 @@ type FrontendMsg
     | LogOut
     | AskDeleteAccount Bool
     | DeleteAccountSubmitted
+    | SignInWithApple AppleOp
+    | SetPasswordSubmitted
     | StartRename
     | UpdateRename String
     | RenameSubmitted
@@ -706,6 +737,8 @@ type ToBackend
     | LoginToBackend String String
     | LogoutToBackend
     | DeleteAccountToBackend String
+    | AppleToBackend AppleOp String
+    | SetPasswordToBackend String
     | RenameToBackend String
     | RequestLeaderboardToBackend
     | RegisterPushToBackend String Language
@@ -728,6 +761,7 @@ type BackendMsg
     | BotMoveDue (Id GameId) Int
     | PushAnswered SessionId String (Maybe String)
     | FeedbackShotFetched ClientId Int (Result Effect.Http.Error String)
+    | AppleChecked SessionId AppleOp (Result Effect.Http.Error String)
 
 
 type ToFrontend

@@ -96,6 +96,17 @@ type alias Translation =
     , errorBusy : String
     , errorAlreadySignedIn : String
     , errorNotSignedIn : String
+    , errorAppleFailed : String
+    , errorOtherApple : String
+    , errorAppleElsewhere : String
+    , appleContinue : String
+    , appleHint : String
+    , appleLink : String
+    , appleLinked : String
+    , setPasswordHint : String
+    , setPasswordButton : String
+    , deleteWithApple : String
+    , deleteNeedsApple : String
     , accountTitle : String
     , pseudoLabel : String
     , pseudoOrEmailLabel : String
@@ -242,6 +253,17 @@ translations lang =
             , errorBusy = "Termine d'abord ta partie ou ta recherche"
             , errorAlreadySignedIn = "Tu es déjà connecté"
             , errorNotSignedIn = "Tu n'es pas connecté"
+            , errorAppleFailed = "La connexion avec Apple n'a pas marché, réessaie"
+            , errorOtherApple = "Ce compte est relié à un autre identifiant Apple"
+            , errorAppleElsewhere = "Cet identifiant Apple est relié à un autre compte : déconnecte-toi puis continue avec Apple"
+            , appleContinue = "Continuer avec Apple"
+            , appleHint = "Ton profil invité, classement compris, devient ton compte. Le même sur tous tes appareils Apple."
+            , appleLink = "Relier à mon identifiant Apple"
+            , appleLinked = "Relié à ton identifiant Apple"
+            , setPasswordHint = "Choisis un mot de passe pour te connecter aussi sur le site et sur Android."
+            , setPasswordButton = "Choisir ce mot de passe"
+            , deleteWithApple = "Supprimer avec Apple"
+            , deleteNeedsApple = "Ouvre l'appli iPhone pour supprimer ce compte, ou choisis d'abord un mot de passe."
             , accountTitle = "Mon profil"
             , pseudoLabel = "Pseudo"
             , pseudoOrEmailLabel = "Pseudo (ou e-mail d'un ancien compte)"
@@ -384,6 +406,17 @@ translations lang =
             , errorBusy = "Finish your game or search first"
             , errorAlreadySignedIn = "You are already signed in"
             , errorNotSignedIn = "You are not signed in"
+            , errorAppleFailed = "Signing in with Apple didn't work, try again"
+            , errorOtherApple = "This account is linked to another Apple ID"
+            , errorAppleElsewhere = "This Apple ID belongs to another account: log out, then continue with Apple"
+            , appleContinue = "Continue with Apple"
+            , appleHint = "Your guest profile, rating included, becomes your account. The same on all your Apple devices."
+            , appleLink = "Link my Apple ID"
+            , appleLinked = "Linked to your Apple ID"
+            , setPasswordHint = "Choose a password to sign in on the website and on Android too."
+            , setPasswordButton = "Choose this password"
+            , deleteWithApple = "Delete with Apple"
+            , deleteNeedsApple = "Open the iPhone app to delete this account, or choose a password first."
             , accountTitle = "My profile"
             , pseudoLabel = "Name"
             , pseudoOrEmailLabel = "Name (or e-mail of an old account)"

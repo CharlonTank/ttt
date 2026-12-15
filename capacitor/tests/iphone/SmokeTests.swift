@@ -55,6 +55,23 @@ final class SmokeTests: XCTestCase {
         }
     }
 
+    /// Shaking the phone opens "Report a problem" with a picture of the screen to draw on (Charles, 15/12/2026). The
+    /// app fakes the motion (-MorpionFakeShake, AppDelegate.swift): the page's own detection, after the motion
+    /// permission it asks for at the first touch, takes the picture and opens the window.
+    func test3ShakeOpensFeedback() throws {
+        app.launchArguments = ["-MorpionFakeShake"]
+        app.launch()
+        _ = try guestChip()
+        // A touch somewhere harmless: the page asks iOS for the motion during one
+        app.staticTexts.matching(NSPredicate(format: "label == 'Ultimate Morpion' OR label == 'Ultimate Tic Tac Toe'")).firstMatch.tap()
+        let title = app.staticTexts.matching(NSPredicate(format: "label == 'Signaler un problème' OR label == 'Report a problem'")).firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 40), "no feedback window after the shake")
+        let draw = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Dessine sur la capture' OR label BEGINSWITH 'Draw on the screenshot'")).firstMatch
+        XCTAssertTrue(draw.waitForExistence(timeout: 5), "the feedback window opened without the picture of the screen")
+        let cancel = app.buttons.matching(NSPredicate(format: "label == 'Annuler' OR label == 'Cancel'")).firstMatch
+        if cancel.exists { cancel.tap() }
+    }
+
     // MARK: - Helpers
 
     /// The profile chip at the top of the home screen ("🌱 laura89 1500?"), shown once the server has answered:

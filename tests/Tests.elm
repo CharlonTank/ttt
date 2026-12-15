@@ -39,6 +39,7 @@ suite =
         , describe "Notifications" pushTests
         , describe "Friend challenges" challengeTests
         , describe "Feedback and admins" feedbackTests
+        , describe "Sign in with Apple" appleTests
         , describe "App updates" updateTests
         , describe "End to end" (List.map Effect.Test.toTest endToEndTests)
         ]
@@ -783,7 +784,7 @@ accountTests =
                             Salted _ ->
                                 True
 
-                            LegacySha256 _ ->
+                            _ ->
                                 False
                     )
             )
@@ -1053,4 +1054,103 @@ updateTests =
             , AppVersions.updateFor "web" { version = "", build = 1, channel = "store" }
             )
                 |> Expect.equal ( Nothing, Nothing )
+    ]
+
+
+
+appleTests : List Test
+appleTests =
+    let
+        apple sessionId sub model =
+            Accounts.appleChecked sessionId AppleIn (Ok sub) model |> drop
+
+        me sessionId model =
+            Ladder.myProfile sessionId model
+
+        guestName =
+            me s0 twoConnected |> .name
+
+        viaApple =
+            apple s0 "apple-1" twoConnected
+    in
+    [ test "a guest continuing with Apple becomes an account: its pseudo, no password, linked" <|
+        \_ ->
+            me s0 viaApple
+                |> (\p -> ( p.name, ( p.signedIn, p.apple, p.hasPassword ) ))
+                |> Expect.equal ( guestName, ( True, True, False ) )
+    , test "the same Apple id on another device signs in to that account" <|
+        \_ ->
+            apple s1 "apple-1" viaApple
+                |> me s1
+                |> (\p -> ( p.name, p.signedIn ))
+                |> Expect.equal ( guestName, True )
+    , test "an account with a password gets Apple linked, and keeps its password" <|
+        \_ ->
+            Accounts.register s1 "Joueuse" "secret1" viaApple
+                |> drop
+                |> apple s1 "apple-2"
+                |> me s1
+                |> (\p -> ( p.name, p.apple, p.hasPassword ))
+                |> Expect.equal ( "Joueuse", True, True )
+    , test "an account holds one Apple id; an Apple id one account" <|
+        \_ ->
+            let
+                joueuse =
+                    Accounts.register s1 "Joueuse" "secret1" viaApple |> drop |> apple s1 "apple-2"
+            in
+            ( apple s1 "apple-3" joueuse |> .appleIds |> SeqDict.size
+            , apple s1 "apple-1" joueuse |> me s1 |> .name
+            )
+                |> Expect.equal ( 2, "Joueuse" )
+    , test "an account made with Apple chooses a first password, then signs in with it" <|
+        \_ ->
+            viaApple
+                |> Accounts.setPassword s0 "nouveau1"
+                |> drop
+                |> Accounts.logout s0
+                |> drop
+                |> Accounts.login s0 guestName "nouveau1"
+                |> drop
+                |> me s0
+                |> (\p -> ( p.signedIn, p.hasPassword ))
+                |> Expect.equal ( True, True )
+    , test "only the first password needs no old one" <|
+        \_ ->
+            Accounts.register s1 "Joueuse" "secret1" twoConnected
+                |> drop
+                |> Accounts.setPassword s1 "autre12"
+                |> drop
+                |> Accounts.logout s1
+                |> drop
+                |> Accounts.login s1 "Joueuse" "autre12"
+                |> drop
+                |> me s1
+                |> .signedIn
+                |> Expect.equal False
+    , test "a fresh token of its own Apple id deletes an account without password; another one does not" <|
+        \_ ->
+            ( Accounts.appleChecked s0 AppleDelete (Ok "apple-9") viaApple |> drop |> (\m -> ( SeqDict.size m.accounts, me s0 m |> .signedIn ))
+            , Accounts.appleChecked s0 AppleDelete (Ok "apple-1") viaApple |> drop |> (\m -> ( SeqDict.size m.accounts + SeqDict.size m.appleIds, me s0 m |> .signedIn ))
+            )
+                |> Expect.equal ( ( 1, True ), ( 0, False ) )
+    , test "a token the relay refused changes nothing" <|
+        \_ ->
+            Accounts.appleChecked s0 AppleIn (Err Effect.Http.NetworkError) twoConnected
+                |> drop
+                |> me s0
+                |> .signedIn
+                |> Expect.equal False
+    , test "a guest whose pseudo an account took gets a number after it" <|
+        \_ ->
+            let
+                taken =
+                    Accounts.register s1 "Doublon" "secret1" twoConnected |> drop
+
+                guestCalledDoublon =
+                    { taken | guests = SeqDict.update s0 (Maybe.map (\g -> { g | name = "Doublon" })) taken.guests }
+            in
+            apple s0 "apple-1" guestCalledDoublon
+                |> me s0
+                |> .name
+                |> Expect.equal "Doublon2"
     ]

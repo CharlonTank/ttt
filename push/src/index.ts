@@ -33,12 +33,18 @@
 //   POST /devices/done    {"udids": [...]}: registered with Apple by scripts/adhoc.py.
 //   POST /ipa             the IPA as the body, headers x-version and x-build: the build on the install page.
 //
+// Sign in with Apple (src/Accounts.elm, Charles 15/12/2026, as in Tamalou):
+//   POST /apple           same authorization, {"token"}: the identity token the iPhone app got from Apple's sheet ->
+//                         {"sub"} once checked (src/apple.ts), else 400 {"error"}.
+//
 // APNs, token-based authentication (Apple's "Establishing a token-based connection to APNs"): a JWT signed ES256 with
 // the team's APNs key, {"alg": "ES256", "kid"}, {"iss": team, "iat"}; Apple refuses one older than an hour and one
 // renewed more often than every 20 minutes, so one is kept 45 minutes per isolate.
 // FCM HTTP v1: the Firebase project's service account (FCM_SERVICE_ACCOUNT, its JSON key) signs an RS256 assertion,
 // exchanged at Google's token endpoint for an access token valid an hour, kept 50 minutes per isolate.
 // Tokens are never logged.
+
+import { checkAppleToken } from './apple';
 
 export interface Env {
   APNS_KEY?: string;
@@ -80,7 +86,7 @@ export default {
     if (url.pathname.startsWith('/iphone/')) {
       return iphone(request, url, env);
     }
-    const authorized = ['/send', '/report', '/reports/take', '/feedback', '/feedbacks/take', '/feedback/shot', '/devices', '/devices/done', '/ipa'];
+    const authorized = ['/send', '/apple', '/report', '/reports/take', '/feedback', '/feedbacks/take', '/feedback/shot', '/devices', '/devices/done', '/ipa'];
     if (request.method !== 'POST' || !authorized.includes(url.pathname)) {
       return json({ error: 'not found' }, 404);
     }
@@ -89,6 +95,16 @@ export default {
     }
     if (url.pathname === '/reports/take') {
       return json({ reports: env.REPORTS ? await takeReports(env.REPORTS) : [] });
+    }
+    if (url.pathname === '/apple') {
+      let body: Record<string, unknown>;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: 'bad json' }, 400);
+      }
+      const checked = await checkAppleToken(String(body.token ?? ''));
+      return json(checked, 'sub' in checked ? 200 : 400);
     }
     if (!env.REPORTS && url.pathname !== '/send' && url.pathname !== '/report') {
       return json({ error: 'no store' }, 500);

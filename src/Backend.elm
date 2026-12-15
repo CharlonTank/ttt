@@ -62,6 +62,7 @@ init =
       , nextFeedbackId = 1
       , trusted = []
       , admins = []
+      , appleIds = SeqDict.empty
       }
     , Command.none
     )
@@ -90,6 +91,9 @@ update msg model =
 
         FeedbackShotFetched clientId id result ->
             Feedback.shotFetched clientId id result model
+
+        AppleChecked sessionId op result ->
+            Accounts.appleChecked sessionId op result model |> pinAdmins sessionId
 
 
 updateFromFrontend : SessionId -> ClientId -> ToBackend -> BackendModel -> ( BackendModel, Command BackendOnly ToFrontend BackendMsg )
@@ -131,6 +135,12 @@ updateFromFrontend sessionId clientId msg model =
 
         DeleteAccountToBackend password ->
             Accounts.delete sessionId password model
+
+        AppleToBackend op token ->
+            Accounts.apple sessionId op token model
+
+        SetPasswordToBackend password ->
+            Accounts.setPassword sessionId password model
 
         RenameToBackend name ->
             case Ladder.rename sessionId name model of

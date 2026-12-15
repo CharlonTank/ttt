@@ -782,6 +782,14 @@ update msg ({ localStorage } as model) =
             updateAccountForm (\form -> { form | waiting = True, error = Nothing }) model
                 |> Tuple.mapSecond (\_ -> Effect.Lamdera.sendToBackend (DeleteAccountToBackend model.accountForm.password))
 
+        SignInWithApple op ->
+            updateAccountForm (\form -> { form | waiting = True, error = Nothing }) model
+                |> Tuple.mapSecond (\_ -> Native.appleSignIn op)
+
+        SetPasswordSubmitted ->
+            updateAccountForm (\form -> { form | waiting = True, error = Nothing }) model
+                |> Tuple.mapSecond (\_ -> Effect.Lamdera.sendToBackend (SetPasswordToBackend model.accountForm.password))
+
         StartRename ->
             updateAccountForm (\form -> { form | renaming = Just (Maybe.map .name model.me |> Maybe.withDefault ""), error = Nothing }) model
 
@@ -950,6 +958,28 @@ update msg ({ localStorage } as model) =
 
                 NativeShake shot ->
                     openFeedback shot model
+
+                NativeDiag motion ->
+                    ( { model | feedback = Maybe.map (\form -> { form | motion = motion }) model.feedback }, Command.none )
+
+                NativeApple op token ->
+                    ( model, Effect.Lamdera.sendToBackend (AppleToBackend op token) )
+
+                NativeAppleFailed _ error ->
+                    -- A sheet the player closed says nothing (as in Tamalou)
+                    updateAccountForm
+                        (\form ->
+                            { form
+                                | waiting = False
+                                , error =
+                                    if error == "canceled" then
+                                        Nothing
+
+                                    else
+                                        Just AppleFailed
+                            }
+                        )
+                        model
 
                 _ ->
                     ( model, Command.none )
@@ -3249,6 +3279,15 @@ accountErrorText t error =
         NotSignedIn ->
             t.errorNotSignedIn
 
+        AppleFailed ->
+            t.errorAppleFailed
+
+        OtherApple ->
+            t.errorOtherApple
+
+        AppleElsewhere ->
+            t.errorAppleElsewhere
+
 
 viewAccount : UserConfig -> FrontendModel -> Html FrontendMsg
 viewAccount ({ t, c } as userConfig) model =
@@ -3270,6 +3309,40 @@ viewAccount ({ t, c } as userConfig) model =
 
             else
                 Button.disabled
+
+        -- Only the iPhone app has Apple's sheet (a build with the AppleSignIn plugin)
+        appleAvailable =
+            case model.native of
+                Just info ->
+                    info.platform == "ios" && info.apple
+
+                Nothing ->
+                    False
+
+        appleButton op label htmlId =
+            button
+                (submitAttrs True (SignInWithApple op)
+                    ++ [ Dom.idToAttribute (Dom.id htmlId)
+                       , style "background" "#000"
+                       , style "color" "#fff"
+                       , style "border" "1px solid #fff"
+                       , style "border-radius" "10px"
+                       , style "min-height" "48px"
+                       , style "padding" "0 16px"
+                       , style "font-family" "-apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif"
+                       , style "font-size" "17px"
+                       , style "font-weight" "600"
+                       , style "cursor" "pointer"
+                       ]
+                )
+                [ text ("\u{F8FF} " ++ label) ]
+
+        errorUnlessRenaming =
+            if form.renaming == Nothing then
+                errorLine
+
+            else
+                text ""
     in
     div
         (Container.card c
@@ -3304,20 +3377,48 @@ viewAccount ({ t, c } as userConfig) model =
                 , if me.signedIn then
                     if form.confirmDelete then
                         div [ style "display" "flex", style "flex-direction" "column", style "gap" "10px" ]
-                            [ T.text c t.deleteAccountWarning
-                            , viewTextInput c { id = "delete-password", label = t.passwordLabel, value = form.password, kind = "password", onChange = UpdateAccountPassword, autocomplete = "current-password" }
-                            , if form.renaming == Nothing then
-                                errorLine
+                            (if me.hasPassword then
+                                [ T.text c t.deleteAccountWarning
+                                , viewTextInput c { id = "delete-password", label = t.passwordLabel, value = form.password, kind = "password", onChange = UpdateAccountPassword, autocomplete = "current-password" }
+                                , errorUnlessRenaming
+                                , button (Button.danger userConfig ++ submitAttrs (form.password /= "") DeleteAccountSubmitted ++ [ Dom.idToAttribute (Dom.id "delete-submit") ]) [ text t.deleteAccount ]
+                                , button (Button.secondary userConfig ++ [ onClick (AskDeleteAccount False) ]) [ text t.cancelAbandon ]
+                                ]
 
-                              else
-                                text ""
-                            , button (Button.danger userConfig ++ submitAttrs (form.password /= "") DeleteAccountSubmitted ++ [ Dom.idToAttribute (Dom.id "delete-submit") ]) [ text t.deleteAccount ]
-                            , button (Button.secondary userConfig ++ [ onClick (AskDeleteAccount False) ]) [ text t.cancelAbandon ]
-                            ]
+                             else
+                                -- An account made with Apple: a fresh token of its Apple id erases it
+                                [ T.text c t.deleteAccountWarning
+                                , errorUnlessRenaming
+                                , if appleAvailable then
+                                    button (Button.danger userConfig ++ submitAttrs True (SignInWithApple AppleDelete) ++ [ Dom.idToAttribute (Dom.id "delete-apple") ]) [ text t.deleteWithApple ]
+
+                                  else
+                                    div [ style "font-size" "0.6em", style "opacity" "0.8" ] [ text t.deleteNeedsApple ]
+                                , button (Button.secondary userConfig ++ [ onClick (AskDeleteAccount False) ]) [ text t.cancelAbandon ]
+                                ]
+                            )
 
                     else
                         div [ style "display" "flex", style "flex-direction" "column", style "gap" "10px" ]
                             [ T.text c t.signedInNote
+                            , if me.apple then
+                                div [ style "font-size" "0.6em", style "opacity" "0.8", Dom.idToAttribute (Dom.id "apple-linked") ] [ text ("\u{F8FF} " ++ t.appleLinked) ]
+
+                              else if appleAvailable then
+                                appleButton AppleIn t.appleLink "apple-link"
+
+                              else
+                                text ""
+                            , if me.hasPassword then
+                                text ""
+
+                              else
+                                div [ style "display" "flex", style "flex-direction" "column", style "gap" "8px", Dom.idToAttribute (Dom.id "set-password") ]
+                                    [ div [ style "font-size" "0.6em", style "opacity" "0.8" ] [ text t.setPasswordHint ]
+                                    , viewTextInput c { id = "new-password", label = t.passwordLabel, value = form.password, kind = "password", onChange = UpdateAccountPassword, autocomplete = "new-password" }
+                                    , button (Button.primary userConfig ++ submitAttrs (form.password /= "") SetPasswordSubmitted ++ [ Dom.idToAttribute (Dom.id "set-password-submit") ]) [ text t.setPasswordButton ]
+                                    ]
+                            , errorUnlessRenaming
                             , button (Button.secondary userConfig ++ submitAttrs True LogOut ++ [ Dom.idToAttribute (Dom.id "logout") ]) [ text t.logoutButton ]
                             , button
                                 [ onClick (AskDeleteAccount True)
@@ -3336,6 +3437,14 @@ viewAccount ({ t, c } as userConfig) model =
                   else
                     div [ style "display" "flex", style "flex-direction" "column", style "gap" "12px" ]
                         [ T.text c t.guestNote
+                        , if appleAvailable then
+                            div [ style "display" "flex", style "flex-direction" "column", style "gap" "6px" ]
+                                [ appleButton AppleIn t.appleContinue "apple-sign-in"
+                                , div [ style "font-size" "0.55em", style "opacity" "0.7" ] [ text t.appleHint ]
+                                ]
+
+                          else
+                            text ""
                         , div [ style "display" "flex", style "gap" "8px", style "justify-content" "center" ]
                             [ viewModeTab userConfig (form.mode == CreateAccountMode) t.createAccount (SetAccountMode CreateAccountMode) "tab-create"
                             , viewModeTab userConfig (form.mode == LoginMode) t.loginTitle (SetAccountMode LoginMode) "tab-login"
@@ -3782,13 +3891,15 @@ openFeedback shot model =
     case model.feedback of
         Just form ->
             if form.step == FeedbackSent then
-                ( { model | feedback = Just { text = "", shot = shot, sketch = "", step = FeedbackWriting } }, Command.none )
+                ( { model | feedback = Just { text = "", shot = shot, sketch = "", motion = "", step = FeedbackWriting } }, Native.requestDiag )
 
             else
                 ( model, Command.none )
 
         Nothing ->
-            ( { model | feedback = Just { text = "", shot = shot, sketch = "", step = FeedbackWriting } }, Native.haptic "MEDIUM" )
+            ( { model | feedback = Just { text = "", shot = shot, sketch = "", motion = "", step = FeedbackWriting } }
+            , Command.batch [ Native.haptic "MEDIUM", Native.requestDiag ]
+            )
 
 
 {-| What goes with the words: where the player was and which app. -}
@@ -3830,7 +3941,7 @@ feedbackContext model =
                     "site web"
     in
     String.join "\n"
-        [ "page : " ++ page
+        ([ "page : " ++ page
         , "appli : " ++ installed
         , "langue : " ++ languageToString model.localStorage.language
         , "en file d'attente : "
@@ -3841,6 +3952,17 @@ feedbackContext model =
                     "non"
                )
         ]
+        ++ (case model.feedback |> Maybe.map .motion of
+                Just motion ->
+                    if motion == "" then
+                        []
+
+                    else
+                        [ "secousse : " ++ motion ]
+
+                Nothing ->
+                    []
+           ))
 
 
 viewFeedback : UserConfig -> FeedbackForm -> Html FrontendMsg

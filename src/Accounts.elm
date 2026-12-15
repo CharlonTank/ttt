@@ -1,4 +1,4 @@
-module Accounts exposing (delete, login, logout, register)
+module Accounts exposing (apple, appleChecked, delete, login, logout, register, setPassword)
 
 {-| Saved identities, as in Makhos and Tamalou: play at once as a guest, then
 keep your rating with a pseudo and a password (no e-mail).
@@ -18,12 +18,31 @@ Accounts made before v37 signed in with an e-mail and an unsalted SHA-256:
 they log in with that e-mail (or their pseudo) and the same password, and the
 password is stored salted from then on.
 
+Sign in with Apple (the iPhone app, as in Tamalou; owner 15/12/2026): the app
+gets an identity token from Apple's own sheet, the relay checks it (Apple's
+keys, issuer, audience app.charlon.morpion, expiry) and gives back `sub`,
+Apple's stable id for this person. `appleIds` maps it to one account, and an
+account holds at most one Apple id.
+
+  - apple AppleIn: the account holding that Apple id signs this device in
+    (like login); else this device's account gets it; else this guest becomes
+    an account reached with Apple, its pseudo kept and no password
+    (`NoPassword`: its first password needs no old one, then it signs in on
+    the web and Android too).
+  - apple AppleDelete: a fresh token of the account's own Apple id erases an
+    account that has no password.
+
 -}
 
 import Crypto.Hash
+import Duration
 import Effect.Command as Command exposing (BackendOnly, Command)
+import Effect.Http
 import Effect.Lamdera exposing (SessionId)
 import Effect.Time
+import Env
+import Json.Decode as D
+import Json.Encode as E
 import Ladder
 import Names
 import Random
@@ -67,6 +86,9 @@ matches password stored =
 
         LegacySha256 legacy ->
             Crypto.Hash.sha256 password == legacy
+
+        NoPassword ->
+            False
 
 
 validPassword : String -> Bool
@@ -250,7 +272,7 @@ login sessionId name password model =
                                     in
                                     ( Salted { salt = salt, hash = hash salt password }, m )
 
-                                Salted _ ->
+                                _ ->
                                     ( account.password, model )
 
                         model2 =
@@ -337,31 +359,243 @@ delete sessionId password model =
             else if not (matches password account.password) then
                 ( recordFailure account.profile.name model, reply sessionId OpDelete (Just WrongCredentials) )
 
-            else if busy sessionId model then
-                ( model, reply sessionId OpDelete (Just Busy) )
-
             else
-                let
-                    devices =
-                        sessionId :: List.filter ((/=) sessionId) account.sessions
-
-                    model1 =
-                        List.foldl Ladder.ensureGuest
-                            { model
-                                | accounts = SeqDict.remove accountId model.accounts
-                                , signedIn = SeqDict.filter (\_ id -> id /= accountId) model.signedIn
-                                , blocks = SeqDict.remove (AccountKey accountId) model.blocks
-                                , reports = List.filter (\r -> r.from /= AccountKey accountId) model.reports
-                            }
-                            devices
-                            |> clearFailures account.profile.name
-                in
-                ( model1
-                , Command.batch
-                    (reply sessionId OpDelete Nothing
-                        :: List.map (\sid -> sendProfile sid model1) devices
-                    )
-                )
+                erase sessionId accountId account model
 
         Nothing ->
             ( model, reply sessionId OpDelete (Just NotSignedIn) )
+
+
+erase : SessionId -> String -> Account -> BackendModel -> ( BackendModel, Cmd )
+erase sessionId accountId account model =
+    if busy sessionId model then
+        ( model, reply sessionId OpDelete (Just Busy) )
+
+    else
+        let
+            devices =
+                sessionId :: List.filter ((/=) sessionId) account.sessions
+
+            model1 =
+                List.foldl Ladder.ensureGuest
+                    { model
+                        | accounts = SeqDict.remove accountId model.accounts
+                        , signedIn = SeqDict.filter (\_ id -> id /= accountId) model.signedIn
+                        , blocks = SeqDict.remove (AccountKey accountId) model.blocks
+                        , reports = List.filter (\r -> r.from /= AccountKey accountId) model.reports
+                        , appleIds = SeqDict.filter (\_ id -> id /= accountId) model.appleIds
+                    }
+                    devices
+                    |> clearFailures account.profile.name
+        in
+        ( model1
+        , Command.batch
+            (reply sessionId OpDelete Nothing
+                :: List.map (\sid -> sendProfile sid model1) devices
+            )
+        )
+
+
+
+{-| The relay checks Apple's token; AppleChecked brings back its `sub`. -}
+apple : SessionId -> AppleOp -> String -> BackendModel -> ( BackendModel, Cmd )
+apple sessionId op token model =
+    let
+        accountOp =
+            appleAccountOp op
+    in
+    if Env.pushSecret == "" || token == "" || String.length token > 8000 then
+        ( model, reply sessionId accountOp (Just AppleFailed) )
+
+    else
+        ( model
+        , Effect.Http.request
+            { method = "POST"
+            , headers = [ Effect.Http.header "authorization" ("Bearer " ++ Env.pushSecret) ]
+            , url = appleRelay
+            , body = Effect.Http.jsonBody (E.object [ ( "token", E.string token ) ])
+            , expect = Effect.Http.expectJson (AppleChecked sessionId op) (D.field "sub" D.string)
+            , timeout = Just (Duration.seconds 20)
+            , tracker = Nothing
+            }
+        )
+
+
+appleRelay : String
+appleRelay =
+    "https://morpion-push.charlontank.workers.dev/apple"
+
+
+appleAccountOp : AppleOp -> AccountOp
+appleAccountOp op =
+    case op of
+        AppleIn ->
+            OpApple
+
+        AppleDelete ->
+            OpDelete
+
+
+appleOf : String -> BackendModel -> Maybe String
+appleOf accountId model =
+    SeqDict.toList model.appleIds
+        |> List.filter (\( _, id ) -> id == accountId)
+        |> List.head
+        |> Maybe.map Tuple.first
+
+
+appleChecked : SessionId -> AppleOp -> Result Effect.Http.Error String -> BackendModel -> ( BackendModel, Cmd )
+appleChecked sessionId op result model0 =
+    let
+        model =
+            Ladder.ensureGuest sessionId model0
+
+        current =
+            SeqDict.get sessionId model.signedIn
+
+        holder sub =
+            SeqDict.get sub model.appleIds
+    in
+    case ( result, op ) of
+        ( Err _, _ ) ->
+            ( model, reply sessionId (appleAccountOp op) (Just AppleFailed) )
+
+        ( Ok sub, AppleDelete ) ->
+            case current |> Maybe.andThen (\id -> SeqDict.get id model.accounts |> Maybe.map (Tuple.pair id)) of
+                Just ( accountId, account ) ->
+                    if holder sub == Just accountId then
+                        erase sessionId accountId account model
+
+                    else
+                        ( model, reply sessionId OpDelete (Just OtherApple) )
+
+                Nothing ->
+                    ( model, reply sessionId OpDelete (Just NotSignedIn) )
+
+        ( Ok sub, AppleIn ) ->
+            case ( holder sub, current ) of
+                ( Just accountId, Just signedInto ) ->
+                    if accountId == signedInto then
+                        ( model, Command.batch [ sendProfile sessionId model, reply sessionId OpApple Nothing ] )
+
+                    else
+                        ( model, reply sessionId OpApple (Just AppleElsewhere) )
+
+                ( Just accountId, Nothing ) ->
+                    case SeqDict.get accountId model.accounts of
+                        Just account ->
+                            if busy sessionId model then
+                                ( model, reply sessionId OpApple (Just Busy) )
+
+                            else
+                                let
+                                    model1 =
+                                        { model
+                                            | accounts =
+                                                SeqDict.insert accountId
+                                                    { account | sessions = sessionId :: List.filter ((/=) sessionId) account.sessions }
+                                                    model.accounts
+                                            , signedIn = SeqDict.insert sessionId accountId model.signedIn
+                                            , guests = SeqDict.remove sessionId model.guests
+                                        }
+                                            |> carryBlocks sessionId accountId
+                                in
+                                ( model1, Command.batch [ sendProfile sessionId model1, reply sessionId OpApple Nothing ] )
+
+                        Nothing ->
+                            -- An Apple id left behind by an account gone: it is free again
+                            appleChecked sessionId op result { model | appleIds = SeqDict.remove sub model.appleIds }
+
+                ( Nothing, Just accountId ) ->
+                    if appleOf accountId model /= Nothing then
+                        ( model, reply sessionId OpApple (Just OtherApple) )
+
+                    else
+                        let
+                            model1 =
+                                { model | appleIds = SeqDict.insert sub accountId model.appleIds }
+                        in
+                        ( model1, Command.batch [ sendProfile sessionId model1, reply sessionId OpApple Nothing ] )
+
+                ( Nothing, Nothing ) ->
+                    case SeqDict.get sessionId model.guests of
+                        Just profile ->
+                            if busy sessionId model then
+                                ( model, reply sessionId OpApple (Just Busy) )
+
+                            else
+                                let
+                                    ( accountId, model1 ) =
+                                        randomHex 24 model
+
+                                    account =
+                                        { profile = { profile | name = freeName profile.name model1 }
+                                        , password = NoPassword
+                                        , legacyEmail = Nothing
+                                        , sessions = [ sessionId ]
+                                        }
+
+                                    model2 =
+                                        { model1
+                                            | accounts = SeqDict.insert accountId account model1.accounts
+                                            , signedIn = SeqDict.insert sessionId accountId model1.signedIn
+                                            , guests = SeqDict.remove sessionId model1.guests
+                                            , appleIds = SeqDict.insert sub accountId model1.appleIds
+                                        }
+                                            |> carryBlocks sessionId accountId
+                                in
+                                ( model2, Command.batch [ sendProfile sessionId model2, reply sessionId OpApple Nothing ] )
+
+                        Nothing ->
+                            ( model, reply sessionId OpApple (Just NotSignedIn) )
+
+
+{-| The guest's pseudo, or the same with a number when an account or a bot has it. -}
+freeName : String -> BackendModel -> String
+freeName name model =
+    let
+        taken =
+            Ladder.takenNames model
+
+        free candidate =
+            not (Set.member (String.toLower candidate) taken)
+    in
+    if free name then
+        name
+
+    else
+        List.range 2 999
+            |> List.map (\n -> String.left (16 - String.length (String.fromInt n)) name ++ String.fromInt n)
+            |> List.filter free
+            |> List.head
+            |> Maybe.withDefault name
+
+
+{-| The first password of an account made with Apple: no old one asked. -}
+setPassword : SessionId -> String -> BackendModel -> ( BackendModel, Cmd )
+setPassword sessionId password model =
+    case SeqDict.get sessionId model.signedIn |> Maybe.andThen (\id -> SeqDict.get id model.accounts |> Maybe.map (Tuple.pair id)) of
+        Just ( accountId, account ) ->
+            if account.password /= NoPassword then
+                ( model, reply sessionId OpSetPassword (Just WrongCredentials) )
+
+            else if not (validPassword password) then
+                ( model, reply sessionId OpSetPassword (Just BadPassword) )
+
+            else
+                let
+                    ( salt, model1 ) =
+                        randomHex 32 model
+
+                    model2 =
+                        { model1
+                            | accounts =
+                                SeqDict.insert accountId
+                                    { account | password = Salted { salt = salt, hash = hash salt password } }
+                                    model1.accounts
+                        }
+                in
+                ( model2, Command.batch [ sendProfile sessionId model2, reply sessionId OpSetPassword Nothing ] )
+
+        Nothing ->
+            ( model, reply sessionId OpSetPassword (Just NotSignedIn) )

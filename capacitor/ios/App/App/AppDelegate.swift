@@ -1,5 +1,6 @@
 import UIKit
 import Capacitor
+import AuthenticationServices
 
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -55,4 +56,99 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         return ApplicationDelegateProxy.shared.application(application, continue: userActivity, restorationHandler: restorationHandler)
     }
 
+}
+
+/// The bridge of Main.storyboard, with Morpion's own plugins: a plugin kept in the app (not an npm package) is
+/// registered here (Capacitor 8).
+class MorpionBridgeViewController: CAPBridgeViewController {
+    private var fakeShakes: Timer?
+
+    override open func capacitorDidLoad() {
+        bridge?.registerPluginInstance(AppleSignInPlugin())
+    }
+
+    /// The iPhone test (capacitor/tests/iphone/SmokeTests.swift, test3) launches the app with -MorpionFakeShake: a
+    /// simulator has no accelerometer, so every 6 s the page gets a phone at rest then four jolts of 3.5 g, through
+    /// its own shake detection (elm-pkg-js/native.js: motion permission asked at a touch, jolts, picture, window).
+    /// Without the argument (every real launch) nothing of this runs.
+    override open func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard ProcessInfo.processInfo.arguments.contains("-MorpionFakeShake"), fakeShakes == nil else { return }
+        fakeShakes = Timer.scheduledTimer(withTimeInterval: 6, repeats: true) { [weak self] _ in
+            self?.bridge?.webView?.evaluateJavaScript(MorpionBridgeViewController.fakeShake)
+        }
+    }
+
+    static let fakeShake = """
+        (function () {
+          function motion(g) {
+            var e = new Event('devicemotion');
+            Object.defineProperty(e, 'accelerationIncludingGravity', { value: { x: 0, y: -9.81 * g, z: 0 } });
+            window.dispatchEvent(e);
+          }
+          for (var i = 0; i < 30; i++) motion(1);
+          [0, 150, 300, 450].forEach(function (d) { setTimeout(function () { motion(3.5); }, d); });
+        })();
+        """
+}
+
+/// Sign in with Apple, as in Tamalou (owner, 15/12/2026: « je veux comme @tamalou une connection Apple »): Apple's
+/// own sheet (Face ID or the Apple ID password) gives an identity token; the server has the relay check it
+/// (push/src/index.ts, POST /apple) and links Apple's stable id to one account (src/Accounts.elm).
+/// From the page: Capacitor.nativePromise('AppleSignIn', 'authorize') → { identityToken, user }; a sheet the
+/// player closes rejects with the code "canceled". Nothing of AuthenticationServices runs before the first tap.
+@objc(AppleSignInPlugin)
+public class AppleSignInPlugin: CAPPlugin, CAPBridgedPlugin, ASAuthorizationControllerDelegate,
+    ASAuthorizationControllerPresentationContextProviding
+{
+    public let identifier = "AppleSignInPlugin"
+    public let jsName = "AppleSignIn"
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "authorize", returnType: CAPPluginReturnPromise)
+    ]
+    private var pending: CAPPluginCall?
+
+    @objc func authorize(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            if let previous = self.pending {
+                previous.reject("replaced by a newer request", "canceled")
+            }
+            self.pending = call
+            let request = ASAuthorizationAppleIDProvider().createRequest()
+            request.requestedScopes = []
+            let controller = ASAuthorizationController(authorizationRequests: [request])
+            controller.delegate = self
+            controller.presentationContextProvider = self
+            controller.performRequests()
+        }
+    }
+
+    public func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor {
+        return bridge?.webView?.window ?? ASPresentationAnchor()
+    }
+
+    public func authorizationController(
+        controller: ASAuthorizationController, didCompleteWithAuthorization authorization: ASAuthorization
+    ) {
+        guard let call = pending else { return }
+        pending = nil
+        guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential,
+            let data = credential.identityToken,
+            let token = String(data: data, encoding: .utf8)
+        else {
+            call.reject("Apple gave no identity token", "failed")
+            return
+        }
+        call.resolve(["identityToken": token, "user": credential.user])
+    }
+
+    public func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
+        guard let call = pending else { return }
+        pending = nil
+        if let failure = error as? ASAuthorizationError, failure.code == .canceled {
+            call.reject("canceled", "canceled")
+        } else {
+            call.reject(error.localizedDescription, "failed")
+        }
+    }
 }

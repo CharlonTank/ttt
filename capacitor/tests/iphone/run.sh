@@ -36,5 +36,7 @@ cp "$HERE/project.yml" "$HERE/SmokeTests.swift" "$P/"
 xcodebuild test -project "$P/MorpionSmoke.xcodeproj" -scheme MorpionSmoke -destination "id=$UDID" \
   -derivedDataPath "$DD-tests" -resultBundlePath /tmp/morpion-iphone-test.xcresult CODE_SIGNING_ALLOWED=NO 2>&1 |
   grep -E "Test Case|error:|XCTAssert|failed|passed|\*\* TEST" || true
+rm -rf /tmp/morpion-iphone-shots && mkdir -p /tmp/morpion-iphone-shots
+xcrun xcresulttool export attachments --path /tmp/morpion-iphone-test.xcresult --output-path /tmp/morpion-iphone-shots > /dev/null 2>&1 || true
 xcrun xcresulttool get test-results summary --path /tmp/morpion-iphone-test.xcresult 2>/dev/null |
   python3 -c 'import json,sys; r=json.load(sys.stdin); print("[iphone]", r["result"], r.get("passedTests"), "passed,", r.get("failedTests"), "failed"); sys.exit(0 if r["result"]=="Passed" else 1)'

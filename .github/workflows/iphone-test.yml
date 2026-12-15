@@ -4,7 +4,7 @@
 #
 #   gh workflow run iphone-test.yml -R CharlonTank/ttt && gh run watch -R CharlonTank/ttt
 #
-# On failure, the screenshots are in the iphone-test artifact (Xcode result bundle, .xcresult).
+# Screenshots of every test: the iphone-shots artifact; on failure, the whole Xcode result bundle (iphone-test).
 name: iPhone test
 
 on:
@@ -37,4 +37,12 @@ jobs:
         with:
           name: iphone-test
           path: /tmp/morpion-iphone-test.xcresult
+          retention-days: 7
+
+      - name: Screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iphone-shots
+          path: /tmp/morpion-iphone-shots
           retention-days: 7

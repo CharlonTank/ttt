@@ -282,6 +282,20 @@ myProfile sessionId model =
 
             _ ->
                 False
+    , apple =
+        case key of
+            AccountKey accountId ->
+                List.member accountId (SeqDict.values model.appleIds)
+
+            _ ->
+                False
+    , hasPassword =
+        case key of
+            AccountKey accountId ->
+                SeqDict.get accountId model.accounts |> Maybe.map (\account -> account.password /= NoPassword) |> Maybe.withDefault True
+
+            _ ->
+                True
     }
 
 

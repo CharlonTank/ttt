@@ -1,10 +1,11 @@
-port module Native exposing (askPermission, haptic, notNow, requestStatus, share, subscription)
+port module Native exposing (appleSignIn, askPermission, haptic, notNow, requestDiag, requestStatus, share, subscription)
 
 {-| The iPhone and Android app (Capacitor, capacitor/) loads this site in a web
 view and adds `window.Capacitor`. elm-pkg-js/native.js talks to its plugins:
 notifications (permission, APNs token, a tapped notification) and haptics, the
-installed app's version, and the phone being shaken (with a picture of the
-screen, for the feedback window). In a plain browser it answers NativeWeb and
+installed app's version, the phone being shaken (with a picture of the
+screen, for the feedback window), and Sign in with Apple (the iPhone app's own
+plugin, capacitor/ios/App/App/AppDelegate.swift). In a plain browser it answers NativeWeb and
 ignores everything else.
 -}
 
@@ -13,7 +14,7 @@ import Effect.Subscription as Subscription exposing (Subscription)
 import Json.Decode as D
 import Json.Encode as E
 import Lamdera.Json as Json
-import Types exposing (NativeApp, NativeEvent(..), NativeInfo, PushPermission(..))
+import Types exposing (AppleOp(..), NativeApp, NativeEvent(..), NativeInfo, PushPermission(..))
 
 
 port nativeOut_ : E.Value -> Cmd msg
@@ -45,6 +46,14 @@ notNow =
     out "notNow" []
 
 
+{-| The phone's motion as the shake detection sees it, for the feedback's
+context; answered by NativeDiag (not at all in a browser).
+-}
+requestDiag : Command FrontendOnly toMsg msg
+requestDiag =
+    out "diag" []
+
+
 {-| "LIGHT", "MEDIUM" or "HEAVY". -}
 haptic : String -> Command FrontendOnly toMsg msg
 haptic style =
@@ -57,6 +66,37 @@ copied, answered by NativeCopied.
 share : { title : String, text : String, url : String } -> Command FrontendOnly toMsg msg
 share { title, text, url } =
     out "share" [ ( "title", E.string title ), ( "text", E.string text ), ( "url", E.string url ) ]
+
+
+{-| Apple's sheet (Face ID or the Apple ID password); answered by NativeApple
+with the identity token, or NativeAppleFailed ("canceled" when closed).
+-}
+appleSignIn : AppleOp -> Command FrontendOnly toMsg msg
+appleSignIn op =
+    out "appleSignIn" [ ( "op", E.string (appleOpToString op) ) ]
+
+
+appleOpToString : AppleOp -> String
+appleOpToString op =
+    case op of
+        AppleIn ->
+            "in"
+
+        AppleDelete ->
+            "delete"
+
+
+appleOpDecoder : D.Decoder AppleOp
+appleOpDecoder =
+    D.oneOf [ D.field "op" D.string, D.succeed "in" ]
+        |> D.map
+            (\op ->
+                if op == "delete" then
+                    AppleDelete
+
+                else
+                    AppleIn
+            )
 
 
 subscription : (NativeEvent -> msg) -> Subscription FrontendOnly msg
@@ -76,16 +116,26 @@ decoder =
                         D.succeed NativeWeb
 
                     "native" ->
-                        D.map5 NativeInfo
+                        D.map6 NativeInfo
                             (D.field "platform" D.string)
                             (D.field "push" (D.map permission D.string))
                             (D.field "notNow" D.int)
                             (D.field "askedAt" D.int)
                             (D.oneOf [ D.field "app" appDecoder, D.succeed { version = "", build = 0, channel = "store" } ])
+                            (D.oneOf [ D.field "apple" D.bool, D.succeed False ])
                             |> D.map NativeStatus
+
+                    "apple" ->
+                        D.map2 NativeApple appleOpDecoder (D.field "token" D.string)
+
+                    "appleFailed" ->
+                        D.map2 NativeAppleFailed appleOpDecoder (D.oneOf [ D.field "error" D.string, D.succeed "" ])
 
                     "shake" ->
                         D.map NativeShake (D.oneOf [ D.field "shot" D.string, D.succeed "" ])
+
+                    "diag" ->
+                        D.map NativeDiag (D.oneOf [ D.field "text" D.string, D.succeed "" ])
 
                     "pushToken" ->
                         D.map NativePushToken (D.field "token" D.string)
