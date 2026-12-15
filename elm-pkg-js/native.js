@@ -48,21 +48,22 @@ exports.init = async function (app) {
 
   // The installed app: version and build (@capacitor/app), and the channel its build wrote in the user agent
   // (capacitor.config.json appendUserAgent "MorpionApp/adhoc" or "MorpionApp/store"): see src/AppVersions.elm
-  let appInfo = null;
-  async function app() {
-    if (appInfo) return appInfo;
+  // (Not named "app": that would hide init's app, and its ports with it: the bug of v49.)
+  let installed = null;
+  async function installedApp() {
+    if (installed) return installed;
     const channel = (/MorpionApp\/(\w+)/.exec(navigator.userAgent || '') || [])[1] || 'store';
     try {
       const r = await cap.nativePromise('App', 'getInfo');
-      appInfo = { version: String((r && r.version) || ''), build: parseInt((r && r.build) || '0', 10) || 0, channel };
+      installed = { version: String((r && r.version) || ''), build: parseInt((r && r.build) || '0', 10) || 0, channel };
     } catch (e) {
-      appInfo = { version: '', build: 0, channel };
+      installed = { version: '', build: 0, channel };
     }
-    return appInfo;
+    return installed;
   }
 
   async function status(push) {
-    send({ kind: 'native', platform: cap.getPlatform(), push: push, notNow: num('pushNotNow'), askedAt: num('pushAskedAt'), app: await app() });
+    send({ kind: 'native', platform: cap.getPlatform(), push: push, notNow: num('pushNotNow'), askedAt: num('pushAskedAt'), app: await installedApp() });
     if (push === 'granted') {
       listen();
       channel().then(() =>
