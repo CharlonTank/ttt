@@ -133,6 +133,8 @@ type alias Translation =
     , feedbackLink : String
     , feedbackTitle : String
     , feedbackHint : String
+    , feedbackDraw : String
+    , feedbackUndo : String
     , feedbackPlaceholder : String
     , feedbackSend : String
     , feedbackCancel : String
@@ -277,6 +279,8 @@ translations lang =
             , feedbackLink = "Signaler un problème"
             , feedbackTitle = "Signaler un problème"
             , feedbackHint = "Qu'est-ce qui ne va pas ? Une capture de l'écran et la version de l'appli partent avec."
+            , feedbackDraw = "Dessine sur la capture pour montrer ce qui ne va pas"
+            , feedbackUndo = "↶ Effacer le dernier trait"
             , feedbackPlaceholder = "Décris le problème…"
             , feedbackSend = "Envoyer"
             , feedbackCancel = "Annuler"
@@ -417,6 +421,8 @@ translations lang =
             , feedbackLink = "Report a problem"
             , feedbackTitle = "Report a problem"
             , feedbackHint = "What went wrong? A picture of the screen and the app's version go with it."
+            , feedbackDraw = "Draw on the screenshot to show what's wrong"
+            , feedbackUndo = "↶ Undo the last stroke"
             , feedbackPlaceholder = "Describe the problem…"
             , feedbackSend = "Send"
             , feedbackCancel = "Cancel"

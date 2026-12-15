@@ -143,11 +143,14 @@ type alias FrontendModel =
 
 {-| Shaking the phone (or "Report a problem" in My profile): what went wrong,
 in the player's words, with a picture of the screen taken at the shake.
-`shot` is a JPEG data URL, or "" (a browser has no native screenshot).
+`shot` is a JPEG data URL, or "" (a browser has no native screenshot);
+`sketch`: the same with what the player drew on it (morpion-sketch, in
+native.js), "" while nothing is drawn.
 -}
 type alias FeedbackForm =
     { text : String
     , shot : String
+    , sketch : String
     , step : FeedbackStep
     }
 
@@ -665,6 +668,7 @@ type FrontendMsg
     | UnblockPlayer String
     | OpenFeedback String
     | UpdateFeedbackText String
+    | UpdateFeedbackSketch String
     | SendFeedback
     | CloseFeedback
     | DismissUpdate

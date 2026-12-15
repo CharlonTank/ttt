@@ -865,13 +865,26 @@ update msg ({ localStorage } as model) =
         UpdateFeedbackText text ->
             ( { model | feedback = Maybe.map (\form -> { form | text = text }) model.feedback }, Command.none )
 
+        UpdateFeedbackSketch sketch ->
+            ( { model | feedback = Maybe.map (\form -> { form | sketch = sketch }) model.feedback }, Command.none )
+
         SendFeedback ->
             case model.feedback of
                 Just form ->
                     if form.step == FeedbackWriting && (String.trim form.text /= "" || form.shot /= "") then
                         ( { model | feedback = Just { form | step = FeedbackSending } }
                         , Effect.Lamdera.sendToBackend
-                            (FeedbackToBackend { text = form.text, context = feedbackContext model, shot = form.shot })
+                            (FeedbackToBackend
+                                { text = form.text
+                                , context = feedbackContext model
+                                , shot =
+                                    if form.sketch /= "" then
+                                        form.sketch
+
+                                    else
+                                        form.shot
+                                }
+                            )
                         )
 
                     else
@@ -3755,13 +3768,13 @@ openFeedback shot model =
     case model.feedback of
         Just form ->
             if form.step == FeedbackSent then
-                ( { model | feedback = Just { text = "", shot = shot, step = FeedbackWriting } }, Command.none )
+                ( { model | feedback = Just { text = "", shot = shot, sketch = "", step = FeedbackWriting } }, Command.none )
 
             else
                 ( model, Command.none )
 
         Nothing ->
-            ( { model | feedback = Just { text = "", shot = shot, step = FeedbackWriting } }, Native.haptic "MEDIUM" )
+            ( { model | feedback = Just { text = "", shot = shot, sketch = "", step = FeedbackWriting } }, Native.haptic "MEDIUM" )
 
 
 {-| What goes with the words: where the player was and which app. -}
@@ -3826,6 +3839,8 @@ viewFeedback ({ t, c } as userConfig) form =
                    , style "width" "min(92vw, 420px)"
                    , style "box-sizing" "border-box"
                    , style "padding" "22px"
+                   , style "max-height" "94vh"
+                   , style "overflow-y" "auto"
                    ]
             )
             (case form.step of
@@ -3836,27 +3851,34 @@ viewFeedback ({ t, c } as userConfig) form =
 
                 _ ->
                     [ T.h2 c t.feedbackTitle
-                    , div [ style "display" "flex", style "gap" "12px", style "align-items" "flex-start", style "text-align" "left" ]
-                        [ if form.shot /= "" then
-                            img
-                                [ src form.shot
-                                , style "width" "72px"
-                                , style "border-radius" "8px"
-                                , style "border" ("1px solid " ++ c.border)
-                                , style "flex-shrink" "0"
+                    , if form.shot /= "" then
+                        -- Charles, 15/12/2026: « je dois pouvoir dessiner sur l'image pour être plus précis sur ce qui va pas »
+                        div []
+                            [ div [ style "font-size" "0.85em", style "color" c.text, style "margin-bottom" "8px" ] [ text t.feedbackDraw ]
+                            , node "morpion-sketch"
+                                [ attribute "src" form.shot
+                                , attribute "undo-label" t.feedbackUndo
+                                , Html.Events.on "sketch" (D.map UpdateFeedbackSketch (D.at [ "detail" ] D.string))
+                                , Dom.idToAttribute (Dom.id "feedback-sketch")
+                                , style "color" c.text
                                 ]
                                 []
+                            ]
 
-                          else
-                            text ""
-                        , div [ style "font-size" "0.8em", style "opacity" "0.8", style "color" c.text ] [ text t.feedbackHint ]
-                        ]
+                      else
+                        div [ style "font-size" "0.8em", style "opacity" "0.8", style "color" c.text, style "text-align" "left" ] [ text t.feedbackHint ]
                     , textarea
                         [ value form.text
                         , onInput UpdateFeedbackText
                         , placeholder t.feedbackPlaceholder
                         , maxlength 2000
-                        , rows 5
+                        , rows
+                            (if form.shot /= "" then
+                                3
+
+                             else
+                                5
+                            )
                         , Dom.idToAttribute (Dom.id "feedback-text")
                         , style "width" "100%"
                         , style "box-sizing" "border-box"

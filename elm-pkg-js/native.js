@@ -223,6 +223,9 @@ exports.init = async function (app) {
   }
 
   if (isNative) shake.start();
+  // To try the feedback window without a phone: morpionShake() in the browser's console (and the tests).
+  window.morpionShake = () => shake.shaken();
+  defineSketch();
 
   if (isNative) {
     cap.addListener('App', 'appUrlOpen', (e) => openLink(e && e.url));
@@ -274,3 +277,119 @@ exports.init = async function (app) {
     }
   });
 };
+
+// <morpion-sketch src="data:image/jpeg…" undo-label="…">: the shake's picture, drawn on with a finger (red strokes)
+// before sending. Charles, 15/12/2026: « Quand je secoue, je dois pouvoir dessiner sur l'image pour être plus précis
+// sur ce qui va pas ». After each stroke it fires "sketch" with the picture and the strokes as one JPEG (data URL,
+// under the server's 700000 characters), "" once every stroke is undone. Its own shadow DOM: Elm never sees inside.
+function defineSketch() {
+  if (customElements.get('morpion-sketch')) return;
+  const MAX = 700000;
+  class Sketch extends HTMLElement {
+    static get observedAttributes() {
+      return ['src', 'undo-label'];
+    }
+    constructor() {
+      super();
+      const root = this.attachShadow({ mode: 'open' });
+      root.innerHTML =
+        '<style>' +
+        ':host{display:block;text-align:center}' +
+        'canvas{display:block;margin:0 auto;max-width:100%;max-height:48vh;border-radius:8px;touch-action:none;' +
+        'cursor:crosshair;box-shadow:0 0 0 1px rgba(127,127,127,.5)}' +
+        'button{margin-top:8px;font:inherit;font-size:.85em;padding:6px 12px;border-radius:8px;' +
+        'border:1px solid rgba(127,127,127,.5);background:transparent;color:inherit;cursor:pointer}' +
+        'button[hidden]{display:none}' +
+        '</style><canvas></canvas><button type="button" hidden></button>';
+      this.canvas = root.querySelector('canvas');
+      this.undo = root.querySelector('button');
+      this.image = null;
+      this.strokes = [];
+      this.current = null;
+      this.undo.addEventListener('click', () => {
+        this.strokes.pop();
+        this.paint();
+        this.emit();
+      });
+      const c = this.canvas;
+      c.addEventListener('pointerdown', (e) => this.down(e));
+      c.addEventListener('pointermove', (e) => this.move(e));
+      c.addEventListener('pointerup', () => this.up());
+      c.addEventListener('pointercancel', () => this.up());
+    }
+    attributeChangedCallback(name, old, value) {
+      if (name === 'undo-label') this.undo.textContent = value || '↶';
+      else if (name === 'src' && value !== old) this.load(value);
+    }
+    load(src) {
+      this.image = null;
+      this.strokes = [];
+      this.current = null;
+      if (!src) return;
+      const img = new Image();
+      img.onload = () => {
+        if (this.getAttribute('src') !== src) return;
+        this.image = img;
+        this.canvas.width = img.naturalWidth;
+        this.canvas.height = img.naturalHeight;
+        this.paint();
+      };
+      img.src = src;
+    }
+    at(e) {
+      const r = this.canvas.getBoundingClientRect();
+      return [((e.clientX - r.left) * this.canvas.width) / r.width, ((e.clientY - r.top) * this.canvas.height) / r.height];
+    }
+    down(e) {
+      if (!this.image) return;
+      e.preventDefault();
+      try {
+        this.canvas.setPointerCapture(e.pointerId);
+      } catch (_) {}
+      this.current = [this.at(e)];
+      this.strokes.push(this.current);
+      this.paint();
+    }
+    move(e) {
+      if (!this.current) return;
+      e.preventDefault();
+      const all = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
+      for (const p of all.length ? all : [e]) this.current.push(this.at(p));
+      this.paint();
+    }
+    up() {
+      if (!this.current) return;
+      this.current = null;
+      this.emit();
+    }
+    paint() {
+      if (!this.image) return;
+      const g = this.canvas.getContext('2d');
+      g.drawImage(this.image, 0, 0);
+      g.strokeStyle = '#ff1744';
+      g.lineWidth = Math.max(5, this.canvas.height / 110);
+      g.lineCap = 'round';
+      g.lineJoin = 'round';
+      for (const s of this.strokes) {
+        g.beginPath();
+        g.moveTo(s[0][0], s[0][1]);
+        if (s.length === 1) g.lineTo(s[0][0] + 0.1, s[0][1]);
+        for (const p of s.slice(1)) g.lineTo(p[0], p[1]);
+        g.stroke();
+      }
+      this.undo.hidden = this.strokes.length === 0;
+    }
+    emit() {
+      let url = '';
+      if (this.strokes.length) {
+        for (const q of [0.7, 0.55, 0.4]) {
+          url = this.canvas.toDataURL('image/jpeg', q);
+          if (url.length < MAX) break;
+        }
+        if (url.length >= MAX) url = '';
+      }
+      this.dispatchEvent(new CustomEvent('sketch', { detail: url }));
+    }
+  }
+  customElements.define('morpion-sketch', Sketch);
+}
