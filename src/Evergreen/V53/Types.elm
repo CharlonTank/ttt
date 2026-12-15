@@ -448,6 +448,7 @@ type alias FeedbackForm =
     { text : String
     , shot : String
     , sketch : String
+    , motion : String
     , step : FeedbackStep
     }
 
@@ -537,6 +538,7 @@ type NativeEvent
     | NativePushOpened String
     | NativeCopied
     | NativeShake String
+    | NativeDiag String
     | NativeApple AppleOp String
     | NativeAppleFailed AppleOp String
     | NativeUnknown

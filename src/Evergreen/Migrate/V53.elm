@@ -427,6 +427,7 @@ migrate_Types_FeedbackForm old =
     { text = old.text
     , shot = old.shot
     , sketch = old.sketch
+    , motion = ""
     , step = old.step |> migrate_Types_FeedbackStep
     }
 
