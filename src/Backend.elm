@@ -1,11 +1,13 @@
 module Backend exposing (..)
 
 import Accounts
+import Admins
 import Duration
 import Effect.Command as Command exposing (BackendOnly, Command)
 import Effect.Lamdera exposing (ClientId, SessionId)
 import Effect.Subscription as Subscription exposing (Subscription)
 import Effect.Time
+import Feedback
 import Lamdera
 import Ladder
 import Push
@@ -56,6 +58,10 @@ init =
       , challenges = SeqDict.empty
       , blocks = SeqDict.empty
       , reports = []
+      , feedbacks = []
+      , nextFeedbackId = 1
+      , trusted = []
+      , admins = []
       }
     , Command.none
     )
@@ -81,6 +87,9 @@ update msg model =
 
         PushAnswered sessionId token result ->
             ( Push.answered sessionId token result model, Command.none )
+
+        FeedbackShotFetched clientId id result ->
+            Feedback.shotFetched clientId id result model
 
 
 updateFromFrontend : SessionId -> ClientId -> ToBackend -> BackendModel -> ( BackendModel, Command BackendOnly ToFrontend BackendMsg )
@@ -112,10 +121,10 @@ updateFromFrontend sessionId clientId msg model =
             Ladder.abandon sessionId gameId model
 
         RegisterToBackend name password ->
-            Accounts.register sessionId name password model
+            Accounts.register sessionId name password model |> pinAdmins sessionId
 
         LoginToBackend name password ->
-            Accounts.login sessionId name password model
+            Accounts.login sessionId name password model |> pinAdmins sessionId
 
         LogoutToBackend ->
             Accounts.logout sessionId model
@@ -153,3 +162,29 @@ updateFromFrontend sessionId clientId msg model =
 
         BlockPlayerToBackend ref on ->
             Ladder.block sessionId ref on model
+
+        FeedbackToBackend feedback ->
+            Feedback.receive sessionId clientId feedback model
+
+        AdminViewToBackend ->
+            Feedback.adminView sessionId clientId "" model
+
+        AdminTrustToBackend who on ->
+            Feedback.trust sessionId clientId who on model
+
+        AdminShotToBackend id ->
+            Feedback.shot sessionId clientId id model
+
+
+{-| After a sign-in, the admin's account is pinned (Admins.pin) and told so. -}
+pinAdmins : SessionId -> ( BackendModel, Command BackendOnly ToFrontend BackendMsg ) -> ( BackendModel, Command BackendOnly ToFrontend BackendMsg )
+pinAdmins sessionId ( model, cmd ) =
+    let
+        pinned =
+            Admins.pin model
+    in
+    if pinned.admins == model.admins then
+        ( model, cmd )
+
+    else
+        ( pinned, Command.batch [ cmd, Effect.Lamdera.sendToFrontends sessionId (Ladder.profileMessage sessionId pinned) ] )

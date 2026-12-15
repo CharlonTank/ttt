@@ -1,6 +1,7 @@
 module Frontend exposing (..)
 
 import Admin exposing (view)
+import AppVersions
 import Audio exposing (Sound(..))
 import Bot
 import Browser exposing (UrlRequest(..))
@@ -49,6 +50,7 @@ import Palette.Utils as Utils
 import Random
 import Random.Extra
 import Rating exposing (Rating)
+import SeqDict
 import String
 import SvgIcons
 import Theme exposing (..)
@@ -116,6 +118,11 @@ init url key =
                         NoChallenge
             , linkCopied = False
             , playerCard = Nothing
+            , feedback = Nothing
+            , updateDismissed = False
+            , admin = Nothing
+            , adminTrustInput = ""
+            , adminShots = SeqDict.empty
             }
 
         route =
@@ -140,7 +147,7 @@ init url key =
             Nothing ->
                 Command.none
         , if route == AdminRoute then
-            Effect.Lamdera.sendToBackend RequestBackendModelToBackend
+            Effect.Lamdera.sendToBackend AdminViewToBackend
 
           else if route == LeaderboardRoute then
             Effect.Lamdera.sendToBackend RequestLeaderboardToBackend
@@ -222,7 +229,7 @@ update msg ({ localStorage } as model) =
                 _ ->
                     ( { model | route = newRoute }
                     , if newRoute == AdminRoute then
-                        Effect.Lamdera.sendToBackend RequestBackendModelToBackend
+                        Effect.Lamdera.sendToBackend AdminViewToBackend
 
                       else if newRoute == LeaderboardRoute then
                         Effect.Lamdera.sendToBackend RequestLeaderboardToBackend
@@ -852,6 +859,45 @@ update msg ({ localStorage } as model) =
         ClosePlayerCard ->
             ( { model | playerCard = Nothing }, Command.none )
 
+        OpenFeedback shot ->
+            openFeedback shot model
+
+        UpdateFeedbackText text ->
+            ( { model | feedback = Maybe.map (\form -> { form | text = text }) model.feedback }, Command.none )
+
+        SendFeedback ->
+            case model.feedback of
+                Just form ->
+                    if form.step == FeedbackWriting && (String.trim form.text /= "" || form.shot /= "") then
+                        ( { model | feedback = Just { form | step = FeedbackSending } }
+                        , Effect.Lamdera.sendToBackend
+                            (FeedbackToBackend { text = form.text, context = feedbackContext model, shot = form.shot })
+                        )
+
+                    else
+                        ( model, Command.none )
+
+                Nothing ->
+                    ( model, Command.none )
+
+        CloseFeedback ->
+            ( { model | feedback = Nothing }, Command.none )
+
+        DismissUpdate ->
+            ( { model | updateDismissed = True }, Command.none )
+
+        UpdateAdminTrustInput value ->
+            ( { model | adminTrustInput = value }, Command.none )
+
+        AdminTrust who on ->
+            ( model, Effect.Lamdera.sendToBackend (AdminTrustToBackend who on) )
+
+        AdminShowShot id ->
+            ( model, Effect.Lamdera.sendToBackend (AdminShotToBackend id) )
+
+        AdminRefresh ->
+            ( model, Effect.Lamdera.sendToBackend AdminViewToBackend )
+
         ShowReportReasons ->
             ( { model | playerCard = model.playerCard |> Maybe.map (\card -> { card | step = CardReasons }) }, Command.none )
 
@@ -888,6 +934,9 @@ update msg ({ localStorage } as model) =
 
                 NativeCopied ->
                     ( { model | linkCopied = True }, Command.none )
+
+                NativeShake shot ->
+                    openFeedback shot model
 
                 _ ->
                     ( model, Command.none )
@@ -988,7 +1037,32 @@ updateFromBackend msg model =
             ( { model | backendModel = Just backendModel }, Command.none )
 
         ProfileToFrontend profile ->
-            ( { model | me = Just profile }, Command.none )
+            ( { model | me = Just profile }
+            , if profile.admin && model.route == AdminRoute && model.admin == Nothing then
+                Effect.Lamdera.sendToBackend AdminViewToBackend
+
+              else
+                Command.none
+            )
+
+        FeedbackSentToFrontend ->
+            ( { model | feedback = Maybe.map (\form -> { form | step = FeedbackSent }) model.feedback }, Command.none )
+
+        AdminViewToFrontend adminView ->
+            ( { model
+                | admin = Just adminView
+                , adminTrustInput =
+                    if String.endsWith "✓" adminView.notice then
+                        ""
+
+                    else
+                        model.adminTrustInput
+              }
+            , Command.none
+            )
+
+        AdminShotToFrontend id picture ->
+            ( { model | adminShots = SeqDict.insert id picture model.adminShots }, Command.none )
 
         MatchmakingToFrontend queued ->
             ( { model | inMatchmaking = queued }, Command.none )
@@ -1332,7 +1406,7 @@ view model =
                         viewGame userConfig model frontendGame mode
 
                     ( AdminRoute, _, _ ) ->
-                        Admin.view userConfig model.backendModel
+                        Admin.view userConfig model
 
                     ( AccountRoute, _, _ ) ->
                         viewAccount userConfig model
@@ -1361,6 +1435,13 @@ view model =
                        , case model.playerCard of
                             Just card ->
                                 viewPlayerCard userConfig model card
+
+                            Nothing ->
+                                text ""
+                       , viewUpdatePopup userConfig model
+                       , case model.feedback of
+                            Just form ->
+                                viewFeedback userConfig form
 
                             Nothing ->
                                 text ""
@@ -3365,6 +3446,19 @@ viewLegalLinks { t, c } model =
     div [ style "display" "flex", style "justify-content" "center", style "gap" "16px", style "font-size" "0.6em" ]
         [ link "privacy-link" "/privacy.html" t.privacyLink
         , link "support-link" "/support.html" t.supportLink
+        , button
+            [ onClick (OpenFeedback "")
+            , Dom.idToAttribute (Dom.id "feedback-link")
+            , style "background" "none"
+            , style "border" "none"
+            , style "padding" "0"
+            , style "font" "inherit"
+            , style "cursor" "pointer"
+            , style "color" c.text
+            , style "opacity" "0.7"
+            , style "text-decoration" "underline"
+            ]
+            [ text t.feedbackLink ]
         ]
 
 
@@ -3647,3 +3741,207 @@ viewLeaderboard ({ t, c } as userConfig) model =
                 text ""
         , button (Button.secondary userConfig ++ [ onClick ReturnToMenu, Dom.idToAttribute (Dom.id "leaderboard-back") ]) [ text t.backToMenu ]
         ]
+
+
+
+-- FEEDBACK AND UPDATES
+
+
+{-| Shaking the phone opens it with the picture native.js took; "Report a
+problem" (My profile) without one. A shake while it's open changes nothing.
+-}
+openFeedback : String -> FrontendModel -> ( FrontendModel, Command FrontendOnly ToBackend FrontendMsg )
+openFeedback shot model =
+    case model.feedback of
+        Just form ->
+            if form.step == FeedbackSent then
+                ( { model | feedback = Just { text = "", shot = shot, step = FeedbackWriting } }, Command.none )
+
+            else
+                ( model, Command.none )
+
+        Nothing ->
+            ( { model | feedback = Just { text = "", shot = shot, step = FeedbackWriting } }, Native.haptic "MEDIUM" )
+
+
+{-| What goes with the words: where the player was and which app. -}
+feedbackContext : FrontendModel -> String
+feedbackContext model =
+    let
+        page =
+            case model.route of
+                HomeRoute ->
+                    "accueil"
+
+                GameRoute OnlineGameMode ->
+                    "partie en ligne"
+
+                GameRoute (WithBot _) ->
+                    "partie contre l'ordi"
+
+                GameRoute _ ->
+                    "partie à deux"
+
+                AdminRoute ->
+                    "admin"
+
+                TutorialRoute ->
+                    "tutoriel"
+
+                AccountRoute ->
+                    "mon profil"
+
+                LeaderboardRoute ->
+                    "classement"
+
+        installed =
+            case model.native of
+                Just info ->
+                    info.platform ++ " " ++ info.app.version ++ " (build " ++ String.fromInt info.app.build ++ ", " ++ info.app.channel ++ ")"
+
+                Nothing ->
+                    "site web"
+    in
+    String.join "\n"
+        [ "page : " ++ page
+        , "appli : " ++ installed
+        , "langue : " ++ languageToString model.localStorage.language
+        , "en file d'attente : "
+            ++ (if model.inMatchmaking then
+                    "oui"
+
+                else
+                    "non"
+               )
+        ]
+
+
+viewFeedback : UserConfig -> FeedbackForm -> Html FrontendMsg
+viewFeedback ({ t, c } as userConfig) form =
+    div
+        (Modal.overlay ++ [ style "z-index" "3000" ])
+        [ div
+            (Modal.container c
+                ++ [ Dom.idToAttribute (Dom.id "feedback")
+                   , style "width" "min(92vw, 420px)"
+                   , style "box-sizing" "border-box"
+                   , style "padding" "22px"
+                   ]
+            )
+            (case form.step of
+                FeedbackSent ->
+                    [ T.h2 c t.feedbackThanks
+                    , button (Button.primary userConfig ++ [ onClick CloseFeedback, Dom.idToAttribute (Dom.id "feedback-ok") ]) [ text "OK" ]
+                    ]
+
+                _ ->
+                    [ T.h2 c t.feedbackTitle
+                    , div [ style "display" "flex", style "gap" "12px", style "align-items" "flex-start", style "text-align" "left" ]
+                        [ if form.shot /= "" then
+                            img
+                                [ src form.shot
+                                , style "width" "72px"
+                                , style "border-radius" "8px"
+                                , style "border" ("1px solid " ++ c.border)
+                                , style "flex-shrink" "0"
+                                ]
+                                []
+
+                          else
+                            text ""
+                        , div [ style "font-size" "0.8em", style "opacity" "0.8", style "color" c.text ] [ text t.feedbackHint ]
+                        ]
+                    , textarea
+                        [ value form.text
+                        , onInput UpdateFeedbackText
+                        , placeholder t.feedbackPlaceholder
+                        , maxlength 2000
+                        , rows 5
+                        , Dom.idToAttribute (Dom.id "feedback-text")
+                        , style "width" "100%"
+                        , style "box-sizing" "border-box"
+                        , style "margin" "14px 0"
+                        , style "padding" "10px"
+                        , style "border-radius" "10px"
+                        , style "border" ("1px solid " ++ c.border)
+                        , style "font-size" "16px"
+                        , style "font-family" "inherit"
+                        , style "background-color" c.secondaryBackground
+                        , style "color" c.text
+                        ]
+                        []
+                    , div Layout.flexCenterWithGap
+                        [ button
+                            (Button.secondary userConfig ++ [ onClick CloseFeedback, Dom.idToAttribute (Dom.id "feedback-cancel") ])
+                            [ text t.feedbackCancel ]
+                        , button
+                            (Button.primary userConfig
+                                ++ [ onClick SendFeedback
+                                   , Dom.idToAttribute (Dom.id "feedback-send")
+                                   , disabled (form.step == FeedbackSending || (String.trim form.text == "" && form.shot == ""))
+                                   ]
+                            )
+                            [ text t.feedbackSend ]
+                        ]
+                    ]
+            )
+        ]
+
+
+{-| Full screen, over everything but the feedback window; "Later" hides it
+until the next launch.
+-}
+viewUpdatePopup : UserConfig -> FrontendModel -> Html FrontendMsg
+viewUpdatePopup ({ t, c } as userConfig) model =
+    case ( model.updateDismissed, model.native |> Maybe.andThen (\info -> AppVersions.updateFor info.platform info.app) ) of
+        ( False, Just url ) ->
+            div
+                [ Dom.idToAttribute (Dom.id "update-window")
+                , style "position" "fixed"
+                , style "inset" "0"
+                , style "z-index" "2500"
+                , style "background-color" c.background
+                , style "display" "flex"
+                , style "flex-direction" "column"
+                , style "align-items" "center"
+                , style "justify-content" "center"
+                , style "padding" "max(24px, env(safe-area-inset-top)) 28px max(24px, env(safe-area-inset-bottom))"
+                , style "box-sizing" "border-box"
+                , style "text-align" "center"
+                , style "color" c.text
+                ]
+                [ button
+                    [ onClick DismissUpdate
+                    , Dom.idToAttribute (Dom.id "update-later")
+                    , attribute "aria-label" t.updateLater
+                    , style "position" "absolute"
+                    , style "top" "max(16px, env(safe-area-inset-top))"
+                    , style "right" "16px"
+                    , style "background" "none"
+                    , style "border" "none"
+                    , style "font-size" "28px"
+                    , style "color" c.text
+                    , style "opacity" "0.6"
+                    , style "cursor" "pointer"
+                    ]
+                    [ text "✕" ]
+                , div [ style "font-size" "64px", style "margin-bottom" "12px" ] [ text "🎁" ]
+                , T.h2 c t.updateTitle
+                , div [ style "max-width" "340px", style "margin" "8px 0 28px", style "font-size" "1.05em" ] [ text t.updateBody ]
+                , a
+                    (Button.primary userConfig
+                        ++ [ href url
+                           , target "_blank"
+                           , rel "noopener"
+                           , Dom.idToAttribute (Dom.id "update-button")
+                           , style "font-size" "1.3em"
+                           , style "padding" "18px 44px"
+                           , style "text-decoration" "none"
+                           , style "display" "inline-block"
+                           ]
+                    )
+                    [ text t.updateButton ]
+                ]
+
+        _ ->
+            text ""

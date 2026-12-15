@@ -2,6 +2,7 @@ module Types exposing (..)
 
 import Browser exposing (UrlRequest)
 import Effect.Browser.Navigation exposing (Key)
+import Effect.Http
 import Effect.Lamdera exposing (ClientId, SessionId)
 import Effect.Time
 import I18n exposing (Language(..), Translation, languageToString)
@@ -132,6 +133,75 @@ type alias FrontendModel =
     , challenge : ChallengeView
     , linkCopied : Bool
     , playerCard : Maybe PlayerCard
+    , feedback : Maybe FeedbackForm
+    , updateDismissed : Bool
+    , admin : Maybe AdminView
+    , adminTrustInput : String
+    , adminShots : SeqDict Int String
+    }
+
+
+{-| Shaking the phone (or "Report a problem" in My profile): what went wrong,
+in the player's words, with a picture of the screen taken at the shake.
+`shot` is a JPEG data URL, or "" (a browser has no native screenshot).
+-}
+type alias FeedbackForm =
+    { text : String
+    , shot : String
+    , step : FeedbackStep
+    }
+
+
+type FeedbackStep
+    = FeedbackWriting
+    | FeedbackSending
+    | FeedbackSent
+
+
+{-| What the server keeps of a feedback. `trusted`: the player is an admin or
+on the admins' trusted list, so the developer's Claude session is woken at once
+(scripts/retours.py); the others only reach Charles on Telegram.
+-}
+type alias Feedback =
+    { id : Int
+    , from : PlayerKey
+    , name : String
+    , text : String
+    , context : String
+    , trusted : Bool
+    , hasShot : Bool
+    , at : Effect.Time.Posix
+    }
+
+
+{-| A feedback as the admin page shows it: no session id leaves the server. -}
+type alias FeedbackRow =
+    { id : Int
+    , name : String
+    , signedIn : Bool
+    , text : String
+    , context : String
+    , trusted : Bool
+    , hasShot : Bool
+    , at : Effect.Time.Posix
+    }
+
+
+{-| The admin page, sent only to an admin's session (Feedback.isAdmin). -}
+type alias AdminView =
+    { accounts : Int
+    , guests : Int
+    , connected : Int
+    , liveGames : Int
+    , feedbacks : List FeedbackRow
+    , trusted : List TrustedPlayer
+    , notice : String
+    }
+
+
+type alias TrustedPlayer =
+    { id : String
+    , name : String
     }
 
 
@@ -185,6 +255,20 @@ type alias NativeInfo =
     , push : PushPermission
     , notNow : Int
     , askedAt : Int
+    , app : NativeApp
+    }
+
+
+{-| The installed app itself: its version ("1.0"), build number and channel:
+"store" (App Store, TestFlight, Google Play), "adhoc" (the iPhone install link
+for friends), as its build wrote it in the web view's user agent
+(capacitor.config.json appendUserAgent, "MorpionApp/<channel>"); "store" for the
+builds made before that.
+-}
+type alias NativeApp =
+    { version : String
+    , build : Int
+    , channel : String
     }
 
 
@@ -200,6 +284,7 @@ type NativeEvent
     | NativePushToken String
     | NativePushOpened String
     | NativeCopied
+    | NativeShake String
     | NativeUnknown
 
 
@@ -461,6 +546,7 @@ type alias MyProfile =
     , signedIn : Bool
     , rank : Maybe Int
     , blocked : List BlockedPlayer
+    , admin : Bool
     }
 
 
@@ -497,6 +583,10 @@ type alias BackendModel =
     , challenges : SeqDict String Challenge
     , blocks : SeqDict PlayerKey (List BlockedPlayer)
     , reports : List Report
+    , feedbacks : List Feedback
+    , nextFeedbackId : Int
+    , trusted : List String
+    , admins : List String
     }
 
 
@@ -573,6 +663,15 @@ type FrontendMsg
     | ReportPlayer ReportReason
     | BlockPlayer Bool
     | UnblockPlayer String
+    | OpenFeedback String
+    | UpdateFeedbackText String
+    | SendFeedback
+    | CloseFeedback
+    | DismissUpdate
+    | UpdateAdminTrustInput String
+    | AdminTrust String Bool
+    | AdminShowShot Int
+    | AdminRefresh
 
 
 type FirstPlayer
@@ -611,6 +710,10 @@ type ToBackend
     | AcceptChallengeToBackend String
     | ReportPlayerToBackend String ReportReason
     | BlockPlayerToBackend String Bool
+    | FeedbackToBackend { text : String, context : String, shot : String }
+    | AdminViewToBackend
+    | AdminTrustToBackend String Bool
+    | AdminShotToBackend Int
 
 
 type BackendMsg
@@ -620,6 +723,7 @@ type BackendMsg
     | BackendTick Effect.Time.Posix
     | BotMoveDue (Id GameId) Int
     | PushAnswered SessionId String (Maybe String)
+    | FeedbackShotFetched ClientId Int (Result Effect.Http.Error String)
 
 
 type ToFrontend
@@ -631,6 +735,9 @@ type ToFrontend
     | AccountResultToFrontend AccountOp (Maybe AccountError)
     | LeaderboardToFrontend Leaderboard
     | ChallengeToFrontend ChallengeView
+    | FeedbackSentToFrontend
+    | AdminViewToFrontend AdminView
+    | AdminShotToFrontend Int String
 
 
 

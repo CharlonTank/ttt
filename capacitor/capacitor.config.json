@@ -2,6 +2,7 @@
   "appId": "app.charlon.morpion",
   "appName": "Ultimate Morpion",
   "webDir": "www",
+  "appendUserAgent": "MorpionApp/store",
   "server": {
     "url": "https://morpion.lamdera.app",
     "errorPath": "offline.html"
@@ -15,7 +16,11 @@
       "launchFadeOutDuration": 300
     },
     "PushNotifications": {
-      "presentationOptions": ["badge", "sound", "alert"]
+      "presentationOptions": [
+        "badge",
+        "sound",
+        "alert"
+      ]
     }
   },
   "ios": {

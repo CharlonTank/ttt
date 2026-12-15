@@ -2,8 +2,10 @@ port module Native exposing (askPermission, haptic, notNow, requestStatus, share
 
 {-| The iPhone and Android app (Capacitor, capacitor/) loads this site in a web
 view and adds `window.Capacitor`. elm-pkg-js/native.js talks to its plugins:
-notifications (permission, APNs token, a tapped notification) and haptics. In a
-plain browser it answers NativeWeb and ignores everything else.
+notifications (permission, APNs token, a tapped notification) and haptics, the
+installed app's version, and the phone being shaken (with a picture of the
+screen, for the feedback window). In a plain browser it answers NativeWeb and
+ignores everything else.
 -}
 
 import Effect.Command as Command exposing (Command, FrontendOnly)
@@ -11,7 +13,7 @@ import Effect.Subscription as Subscription exposing (Subscription)
 import Json.Decode as D
 import Json.Encode as E
 import Lamdera.Json as Json
-import Types exposing (NativeEvent(..), NativeInfo, PushPermission(..))
+import Types exposing (NativeApp, NativeEvent(..), NativeInfo, PushPermission(..))
 
 
 port nativeOut_ : E.Value -> Cmd msg
@@ -74,12 +76,16 @@ decoder =
                         D.succeed NativeWeb
 
                     "native" ->
-                        D.map4 NativeInfo
+                        D.map5 NativeInfo
                             (D.field "platform" D.string)
                             (D.field "push" (D.map permission D.string))
                             (D.field "notNow" D.int)
                             (D.field "askedAt" D.int)
+                            (D.oneOf [ D.field "app" appDecoder, D.succeed { version = "", build = 0, channel = "store" } ])
                             |> D.map NativeStatus
+
+                    "shake" ->
+                        D.map NativeShake (D.oneOf [ D.field "shot" D.string, D.succeed "" ])
 
                     "pushToken" ->
                         D.map NativePushToken (D.field "token" D.string)
@@ -93,6 +99,14 @@ decoder =
                     _ ->
                         D.succeed NativeUnknown
             )
+
+
+appDecoder : D.Decoder NativeApp
+appDecoder =
+    D.map3 NativeApp
+        (D.oneOf [ D.field "version" D.string, D.succeed "" ])
+        (D.oneOf [ D.field "build" D.int, D.succeed 0 ])
+        (D.oneOf [ D.field "channel" D.string, D.succeed "store" ])
 
 
 permission : String -> PushPermission

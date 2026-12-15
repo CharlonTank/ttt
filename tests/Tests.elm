@@ -1,6 +1,8 @@
 module Tests exposing (suite)
 
 import Accounts
+import Admins
+import AppVersions
 import Backend
 import Crypto.Hash
 import Effect.Browser.Dom as Dom
@@ -9,6 +11,7 @@ import Effect.Http exposing (Response(..))
 import Effect.Lamdera exposing (SessionId)
 import Effect.Test exposing (FileUpload(..), HttpResponse(..), MultipleFilesUpload(..))
 import Effect.Time
+import Feedback
 import Expect
 import Frontend
 import GameLogic
@@ -35,6 +38,8 @@ suite =
         , describe "Report and block" safetyTests
         , describe "Notifications" pushTests
         , describe "Friend challenges" challengeTests
+        , describe "Feedback and admins" feedbackTests
+        , describe "App updates" updateTests
         , describe "End to end" (List.map Effect.Test.toTest endToEndTests)
         ]
 
@@ -965,4 +970,87 @@ endToEndTests =
                 ]
             )
         ]
+    ]
+
+
+
+feedbackTests : List Test
+feedbackTests =
+    let
+        charles =
+            Accounts.register s0 "Charlon" "secret1" twoConnected |> drop |> Admins.pin
+
+        friend =
+            Accounts.register s1 "Ami" "secret2" charles |> drop
+
+        say sessionId text model =
+            Feedback.receive sessionId c0 { text = text, context = "page : accueil", shot = "" } model |> drop
+    in
+    [ test "the account named Charlon is pinned as admin, by id: a rename keeps it" <|
+        \_ ->
+            ( Admins.isAdmin s0 charles
+            , Admins.isAdmin s1 friend
+            , Ladder.rename s0 "Charles2" charles |> Result.map (drop >> Admins.isAdmin s0) |> Result.withDefault False
+            )
+                |> Expect.equal ( True, False, True )
+    , test "another account named Charlon later is not admin" <|
+        \_ ->
+            let
+                renamed =
+                    Ladder.rename s0 "Charles2" charles |> Result.map drop |> Result.withDefault charles
+
+                impostor =
+                    Accounts.register s1 "charlon" "secret3" renamed |> drop |> Admins.pin
+            in
+            ( Ladder.myProfile s1 impostor |> .name, Admins.isAdmin s1 impostor )
+                |> Expect.equal ( "charlon", False )
+    , test "a feedback is kept with its sender, trusted only for an admin or a trusted account" <|
+        \_ ->
+            let
+                said =
+                    friend |> say s0 "the board froze" |> say s1 "a bug"
+            in
+            said.feedbacks
+                |> List.map (\f -> ( f.name, f.text, f.trusted ))
+                |> Expect.equal [ ( "Ami", "a bug", False ), ( "Charlon", "the board froze", True ) ]
+    , test "an admin trusts an account by pseudo, then its feedbacks are trusted" <|
+        \_ ->
+            friend
+                |> Feedback.trust s0 c0 "AMI" True
+                |> drop
+                |> say s1 "hello"
+                |> .feedbacks
+                |> List.map .trusted
+                |> Expect.equal [ True ]
+    , test "only an admin can change the trusted list" <|
+        \_ ->
+            friend
+                |> Feedback.trust s1 c1 "Ami" True
+                |> drop
+                |> .trusted
+                |> Expect.equal []
+    , test "an empty feedback is not kept, and at most 6 an hour from one player" <|
+        \_ ->
+            List.foldl (\i m -> say s1 ("bug " ++ String.fromInt i) m) (say s1 "  " friend) (List.range 1 8)
+                |> .feedbacks
+                |> List.length
+                |> Expect.equal 6
+    , test "a picture that is not a JPEG data URL is dropped" <|
+        \_ ->
+            Feedback.receive s1 c1 { text = "x", context = "", shot = "javascript:alert(1)" } friend
+                |> drop
+                |> .feedbacks
+                |> List.map .hasShot
+                |> Expect.equal [ False ]
+    ]
+
+
+updateTests : List Test
+updateTests =
+    [ test "an app as new as the newest needs nothing; build 0 (unknown) never asks" <|
+        \_ ->
+            ( AppVersions.updateFor "ios" { version = "1.0", build = 0, channel = "adhoc" }
+            , AppVersions.updateFor "web" { version = "", build = 1, channel = "store" }
+            )
+                |> Expect.equal ( Nothing, Nothing )
     ]

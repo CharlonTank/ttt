@@ -14,6 +14,25 @@
 //   POST /reports/take  same authorization -> {"reports": [...]}, removed once read: the PC's sentinel takes them every
 //                       hour and tells the developer on Telegram (scripts/sentinelle/sentinelle.mjs).
 //
+// Shake the phone to say what's wrong (src/Feedback.elm, Charles 15/12/2026, as in Tamalou):
+//   POST /feedback        same authorization, {"id", "name", "signedIn", "trusted", "text", "context", "shot", "at"} from
+//                         the Lamdera backend: kept for the PC (30 days), its picture 90 days.
+//   POST /feedbacks/take  -> {"feedbacks": [...]} (without the picture, "hasShot"), removed once read: the PC's
+//                         scripts/retours.py takes them every minute.
+//   POST /feedback/shot   {"id"} -> the picture, a JPEG data URL as text ("" when gone).
+//
+// The iPhone app for friends, without the App Store (ad hoc, as Memzy/retiens does; Charles 15/12/2026):
+//   GET  /install                      public: the install page (itms-services), for whoever already gave their iPhone's
+//                                      identifier; the in-app "New update" window opens it (src/AppVersions.elm).
+//   GET  /install/manifest.plist, /install/morpion.ipa   what iOS downloads (the IPA in KV, key "ipa").
+//   GET  /iphone/<IPHONE_KEY>          the link Charles gives: 1. give the iPhone's identifier (a Profile Service
+//                                      profile, /iphone/<key>/morpion.mobileconfig, which posts it to …/retour),
+//                                      2. Developer Mode if asked, 3. install. IPHONE_KEY is a secret: each identifier
+//                                      takes one of the team's 100 iPhone slots a year.
+//   POST /devices         authorization -> {"devices": [{udid, product, version, at}]}: identifiers not yet registered.
+//   POST /devices/done    {"udids": [...]}: registered with Apple by scripts/adhoc.py.
+//   POST /ipa             the IPA as the body, headers x-version and x-build: the build on the install page.
+//
 // APNs, token-based authentication (Apple's "Establishing a token-based connection to APNs"): a JWT signed ES256 with
 // the team's APNs key, {"alg": "ES256", "kid"}, {"iss": team, "iat"}; Apple refuses one older than an hour and one
 // renewed more often than every 20 minutes, so one is kept 45 minutes per isolate.
@@ -26,6 +45,7 @@ export interface Env {
   APNS_KEY_ID?: string;
   FCM_SERVICE_ACCOUNT?: string;
   PUSH_SECRET?: string;
+  IPHONE_KEY?: string;
   REPORTS?: KVNamespace;
 }
 
@@ -54,7 +74,14 @@ export default {
         secret: Boolean(env.PUSH_SECRET),
       });
     }
-    if (request.method !== 'POST' || !['/send', '/report', '/reports/take'].includes(url.pathname)) {
+    if (request.method === 'GET' && url.pathname.startsWith('/install')) {
+      return install(url, env);
+    }
+    if (url.pathname.startsWith('/iphone/')) {
+      return iphone(request, url, env);
+    }
+    const authorized = ['/send', '/report', '/reports/take', '/feedback', '/feedbacks/take', '/feedback/shot', '/devices', '/devices/done', '/ipa'];
+    if (request.method !== 'POST' || !authorized.includes(url.pathname)) {
       return json({ error: 'not found' }, 404);
     }
     if (!env.PUSH_SECRET || !(await sameSecret(request.headers.get('authorization') ?? '', `Bearer ${env.PUSH_SECRET}`))) {
@@ -63,11 +90,60 @@ export default {
     if (url.pathname === '/reports/take') {
       return json({ reports: env.REPORTS ? await takeReports(env.REPORTS) : [] });
     }
+    if (!env.REPORTS && url.pathname !== '/send' && url.pathname !== '/report') {
+      return json({ error: 'no store' }, 500);
+    }
+    const store = env.REPORTS as KVNamespace;
+    if (url.pathname === '/feedbacks/take') {
+      return json({ feedbacks: await takePrefix(store, 'f:') });
+    }
+    if (url.pathname === '/devices') {
+      const list = await store.list({ prefix: 'd:' });
+      const devices: unknown[] = [];
+      for (const key of list.keys) {
+        const value = await store.get(key.name);
+        if (value) devices.push(JSON.parse(value));
+      }
+      return json({ devices });
+    }
+    if (url.pathname === '/ipa') {
+      const bytes = await request.arrayBuffer();
+      if (bytes.byteLength < 1000 || bytes.byteLength > 25 * 1024 * 1024) return json({ error: 'size' }, 400);
+      const meta = { version: (request.headers.get('x-version') || '1.0').slice(0, 20), build: (request.headers.get('x-build') || '0').slice(0, 20), at: new Date().toISOString() };
+      await store.put('ipa', bytes, { metadata: meta });
+      return json({ result: 'kept', ...meta, size: bytes.byteLength });
+    }
     let note: Record<string, unknown>;
     try {
       note = await request.json();
     } catch {
       return json({ error: 'bad json' }, 400);
+    }
+    if (url.pathname === '/feedback') {
+      const id = Math.floor(Number(note.id));
+      if (!Number.isFinite(id) || id < 1) return json({ error: 'bad id' }, 400);
+      const shot = typeof note.shot === 'string' && note.shot.startsWith('data:image/jpeg;base64,') && note.shot.length <= 700000 ? note.shot : '';
+      const entry = {
+        id,
+        name: String(note.name ?? '').slice(0, 64),
+        signedIn: note.signedIn === true,
+        trusted: note.trusted === true,
+        text: String(note.text ?? '').slice(0, 2000),
+        context: String(note.context ?? '').slice(0, 4000),
+        hasShot: shot !== '',
+        at: Math.floor(Number(note.at)) || Date.now(),
+      };
+      if (shot) await store.put(`s:${id}`, shot, { expirationTtl: 90 * 24 * 3600 });
+      await store.put(`f:${String(id).padStart(9, '0')}`, JSON.stringify(entry), { expirationTtl: 30 * 24 * 3600 });
+      return json({ result: 'kept' });
+    }
+    if (url.pathname === '/feedback/shot') {
+      return new Response((await store.get(`s:${Math.floor(Number(note.id))}`)) ?? '', { headers: { 'content-type': 'text/plain' } });
+    }
+    if (url.pathname === '/devices/done') {
+      const udids = Array.isArray(note.udids) ? note.udids.map(String) : [];
+      for (const udid of udids) await store.delete(`d:${udid}`);
+      return json({ result: 'done', count: udids.length });
     }
     if (url.pathname === '/report') {
       if (!env.REPORTS) return json({ result: 'failed', reason: 'no store' });
@@ -85,6 +161,130 @@ export default {
     return json(await send(env, note));
   },
 };
+
+async function takePrefix(store: KVNamespace, prefix: string): Promise<unknown[]> {
+  const list = await store.list({ prefix });
+  const items: unknown[] = [];
+  for (const key of list.keys) {
+    const value = await store.get(key.name);
+    if (value) items.push(JSON.parse(value));
+    await store.delete(key.name);
+  }
+  return items;
+}
+
+// THE IPHONE APP FOR FRIENDS (ad hoc), adapted from Memzy's (retiens/server/src/index.js, install() and udid())
+
+const BUNDLE = 'app.charlon.morpion';
+
+function page(title: string, body: string): Response {
+  const html = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${title}</title><style>
+body{font-family:-apple-system,system-ui,sans-serif;max-width:560px;margin:0 auto;padding:28px 20px 60px;background:#f0f4f8;color:#1b2733;line-height:1.5}
+h1{font-size:1.6em;margin:.2em 0 .4em}h2{font-size:1.1em;margin:1.6em 0 .3em}
+.btn{display:block;text-align:center;background:#1F6FB2;color:#fff;text-decoration:none;font-weight:700;font-size:1.15em;padding:16px;border-radius:14px;margin:14px 0}
+.note{opacity:.75;font-size:.92em}ol{padding-left:1.2em}li{margin:.35em 0}hr{border:none;border-top:1px solid #c9d4df;margin:32px 0}
+@media (prefers-color-scheme:dark){body{background:#111a22;color:#e6edf3}hr{border-color:#2b3a47}}
+</style></head><body>${body}</body></html>`;
+  return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+}
+
+async function install(url: URL, env: Env): Promise<Response> {
+  const base = `${url.origin}/install`;
+  const store = env.REPORTS;
+  if (url.pathname === '/install/morpion.ipa') {
+    const ipa = store ? await store.get('ipa', 'arrayBuffer') : null;
+    if (!ipa) return new Response('not yet', { status: 404 });
+    return new Response(ipa, { headers: { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' } });
+  }
+  const meta = store ? ((await store.getWithMetadata('ipa', 'stream')).metadata as { version?: string; build?: string } | null) : null;
+  if (url.pathname === '/install/manifest.plist') {
+    const plist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>items</key><array><dict>
+<key>assets</key><array><dict><key>kind</key><string>software-package</string><key>url</key><string>${base}/morpion.ipa</string></dict></array>
+<key>metadata</key><dict><key>bundle-identifier</key><string>${BUNDLE}</string><key>bundle-version</key><string>${meta?.version || '1.0'}</string>
+<key>kind</key><string>software</string><key>title</key><string>Ultimate Morpion</string></dict>
+</dict></array></dict></plist>`;
+    return new Response(plist, { headers: { 'content-type': 'text/xml; charset=utf-8', 'cache-control': 'no-store' } });
+  }
+  const link = `itms-services://?action=download-manifest&url=${encodeURIComponent(`${base}/manifest.plist`)}`;
+  return page(
+    'Ultimate Morpion',
+    `<h1>Ultimate Morpion</h1>
+<p>Installation directe sur ton iPhone, sans l'App Store.</p>
+${meta ? `<a class="btn" href="${link}">Installer Ultimate Morpion</a>` : '<p><b>Pas encore prêt : reviens un peu plus tard.</b></p>'}
+<p class="note">Ouvre cette page dans Safari. Après « Installer », l'icône apparaît sur l'écran d'accueil.</p>
+<p class="note">Si l'iPhone demande le mode développeur : Réglages › Confidentialité et sécurité › Mode développeur (tout en bas), active-le, l'iPhone redémarre, puis confirme « Activer » avec ton code. S'il demande d'attendre une heure (protection en cas de vol), c'est normal : attends l'heure, puis recommence.</p>
+<p class="note">Rien ne s'installe ? Ton iPhone n'est pas encore enregistré : demande le lien d'inscription à Charles.</p>
+<hr>
+<p>Direct install on your iPhone, without the App Store.</p>
+${meta ? `<a class="btn" href="${link}">Install Ultimate Morpion</a>` : '<p><b>Not ready yet: come back a bit later.</b></p>'}
+<p class="note">Open this page in Safari. After "Install", the icon appears on the home screen. If the iPhone asks for Developer Mode: Settings › Privacy &amp; Security › Developer Mode (at the bottom), turn it on, the iPhone restarts, then confirm "Turn On" with your passcode. If it asks you to wait an hour (Stolen Device Protection), that's normal: wait, then try again. Nothing installs? Your iPhone isn't registered yet: ask Charles for the sign-up link.</p>`,
+  );
+}
+
+async function iphone(request: Request, url: URL, env: Env): Promise<Response> {
+  const parts = url.pathname.split('/');
+  const key = parts[2] ?? '';
+  if (!env.IPHONE_KEY || !env.REPORTS || !(await sameSecret(key, env.IPHONE_KEY))) {
+    return new Response('not found', { status: 404 });
+  }
+  const base = `${url.origin}/iphone/${key}`;
+  const what = parts[3] ?? '';
+  if (request.method === 'POST' && what === 'retour') {
+    // iOS posts the signed plist of the Profile Service: UDID, PRODUCT, VERSION
+    const text = await request.text();
+    const plist = text.slice(Math.max(0, text.indexOf('<?xml')), text.indexOf('</plist>') + 8);
+    const field = (name: string) => (new RegExp(`<key>${name}</key>\\s*<string>([^<]{1,80})</string>`).exec(plist) || [])[1] || '';
+    const udid = field('UDID');
+    if (/^[0-9A-Fa-f-]{20,60}$/.test(udid)) {
+      await env.REPORTS.put(`d:${udid}`, JSON.stringify({ udid, product: field('PRODUCT'), version: field('VERSION'), at: new Date().toISOString() }), { expirationTtl: 30 * 24 * 3600 });
+    }
+    return Response.redirect(`${base}/merci`, 301);
+  }
+  if (what === 'morpion.mobileconfig') {
+    const profile = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>PayloadContent</key><dict><key>URL</key><string>${base}/retour</string>
+<key>DeviceAttributes</key><array><string>UDID</string><string>PRODUCT</string><string>VERSION</string></array></dict>
+<key>PayloadOrganization</key><string>Ultimate Morpion</string><key>PayloadDisplayName</key><string>Ultimate Morpion</string>
+<key>PayloadDescription</key><string>Envoie l'identifiant de cet iPhone pour pouvoir installer Ultimate Morpion. Rien n'est installé. / Sends this iPhone's identifier so Ultimate Morpion can be installed. Nothing is installed.</string>
+<key>PayloadVersion</key><integer>1</integer><key>PayloadUUID</key><string>7d1c4a52-3f0e-4c41-9a51-6b0f1e2d9c3a</string>
+<key>PayloadIdentifier</key><string>${BUNDLE}.udid</string><key>PayloadType</key><string>Profile Service</string>
+</dict></plist>`;
+    return new Response(profile, { headers: { 'content-type': 'application/x-apple-aspen-config', 'cache-control': 'no-store' } });
+  }
+  if (what === 'merci') {
+    return page(
+      'Ultimate Morpion',
+      `<h1>Merci !</h1><p>Ton iPhone est noté. L'appli sera prête pour lui dans une heure environ : en attendant, fais l'étape 2 si tu ne l'as pas faite, puis reviens sur ce lien et touche « Installer ».</p>
+<a class="btn" href="${base}">Revenir aux étapes</a><hr><p>Thanks! Your iPhone is noted. The app will be ready for it in about an hour: come back to this link and tap "Install".</p>`,
+    );
+  }
+  return page(
+    'Ultimate Morpion sur iPhone',
+    `<h1>Ultimate Morpion sur ton iPhone</h1>
+<p>L'appli est encore en test, donnée seulement à des proches : elle s'installe depuis ce lien, pas depuis l'App Store. Ouvre cette page dans <b>Safari</b>.</p>
+<h2>1. Enregistre ton iPhone</h2>
+<a class="btn" href="${base}/morpion.mobileconfig">Donner l'identifiant de mon iPhone</a>
+<ol><li>Touche le bouton, puis « Autoriser ».</li><li>Ouvre Réglages : « Profil téléchargé » apparaît tout en haut.</li><li>Touche « Installer » et tape ton code. Rien n'est installé : l'iPhone envoie juste son identifiant.</li></ol>
+<h2>2. Active le mode développeur</h2>
+<p>Réglages › Confidentialité et sécurité › Mode développeur (tout en bas) : active-le, l'iPhone redémarre, puis confirme « Activer » avec ton code. Si tu ne vois pas « Mode développeur », passe à l'étape 3 : l'iPhone te le demandera au premier lancement.</p>
+<p class="note">Si l'iPhone demande d'attendre une heure (protection en cas de vol), c'est normal, c'est pour être sûr que ce n'est pas un piratage : attends l'heure, puis reviens activer le mode.</p>
+<h2>3. Installe l'appli</h2>
+<p>Environ une heure après l'étape 1 (le temps de préparer l'appli pour ton iPhone) :</p>
+<a class="btn" href="${url.origin}/install">Installer Ultimate Morpion</a>
+<hr>
+<h1>Ultimate Morpion on your iPhone</h1>
+<p>The app is still in testing, for friends only: it installs from this link, not from the App Store. Open this page in <b>Safari</b>.</p>
+<h2>1. Register your iPhone</h2><a class="btn" href="${base}/morpion.mobileconfig">Give my iPhone's identifier</a>
+<p>Tap the button, then "Allow". Open Settings: "Profile Downloaded" shows at the top. Tap "Install" and enter your passcode. Nothing is installed: the iPhone only sends its identifier.</p>
+<h2>2. Turn on Developer Mode</h2><p>Settings › Privacy &amp; Security › Developer Mode (at the bottom): turn it on, the iPhone restarts, then confirm "Turn On". Don't see it? Go to step 3: the iPhone will ask at first launch. If it asks you to wait an hour (Stolen Device Protection), that's normal: wait, then come back.</p>
+<h2>3. Install the app</h2><p>About an hour after step 1:</p><a class="btn" href="${url.origin}/install">Install Ultimate Morpion</a>`,
+  );
+}
 
 async function takeReports(store: KVNamespace): Promise<unknown[]> {
   const list = await store.list({ prefix: 'r:' });

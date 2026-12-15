@@ -39,6 +39,7 @@ gone, loses the game.
 
 -}
 
+import Admins
 import Bot
 import Crypto.Hash
 import Duration
@@ -274,6 +275,13 @@ myProfile sessionId model =
             |> List.Extra.findIndex (\( k, _ ) -> k == key)
             |> Maybe.map ((+) 1)
     , blocked = blocksOf key model
+    , admin =
+        case key of
+            AccountKey accountId ->
+                Admins.isAdminAccount accountId model
+
+            _ ->
+                False
     }
 
 

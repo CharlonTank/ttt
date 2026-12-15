@@ -46,8 +46,23 @@ exports.init = async function (app) {
     }
   }
 
-  function status(push) {
-    send({ kind: 'native', platform: cap.getPlatform(), push: push, notNow: num('pushNotNow'), askedAt: num('pushAskedAt') });
+  // The installed app: version and build (@capacitor/app), and the channel its build wrote in the user agent
+  // (capacitor.config.json appendUserAgent "MorpionApp/adhoc" or "MorpionApp/store"): see src/AppVersions.elm
+  let appInfo = null;
+  async function app() {
+    if (appInfo) return appInfo;
+    const channel = (/MorpionApp\/(\w+)/.exec(navigator.userAgent || '') || [])[1] || 'store';
+    try {
+      const r = await cap.nativePromise('App', 'getInfo');
+      appInfo = { version: String((r && r.version) || ''), build: parseInt((r && r.build) || '0', 10) || 0, channel };
+    } catch (e) {
+      appInfo = { version: '', build: 0, channel };
+    }
+    return appInfo;
+  }
+
+  async function status(push) {
+    send({ kind: 'native', platform: cap.getPlatform(), push: push, notNow: num('pushNotNow'), askedAt: num('pushAskedAt'), app: await app() });
     if (push === 'granted') {
       listen();
       channel().then(() =>
@@ -96,6 +111,119 @@ exports.init = async function (app) {
       if (u.host === location.host && /^\/d\/[A-Za-z0-9]{4,12}$/.test(u.pathname)) location.assign(u.pathname);
     } catch (e) {}
   }
+  // Shaking the phone opens the feedback window with a picture of the screen (src/Feedback.elm). As in Tamalou
+  // (godot/scripts/client/shake.gd) and Memzy (retiens/js/main.js): a jolt is a sample JOLT times stronger than gravity
+  // at rest (its own average over calm samples); JOLTS jolts at least GAP_MS apart within WINDOW_MS make a shake, then
+  // nothing for QUIET_MS. On the iPhone WebKit gives the motion only after DeviceMotionEvent.requestPermission(), asked
+  // during a touch; Capacitor grants it without a dialog. Only in the apps: a browser would ask the player.
+  const shake = {
+    JOLT: 2.4,
+    JOLTS: 3,
+    GAP_MS: 90,
+    WINDOW_MS: 1100,
+    QUIET_MS: 4000,
+    rest: 0,
+    jolts: [],
+    quietUntil: 0,
+    listening: false,
+    asked: 0,
+    busy: false,
+    feed(a, now) {
+      if (!a) return false;
+      const m = Math.hypot(a.x || 0, a.y || 0, a.z || 0);
+      if (m < 0.0001) return false;
+      if (this.rest <= 0) {
+        this.rest = m;
+        return false;
+      }
+      if (m < this.rest * 1.5) this.rest += (m - this.rest) * 0.02;
+      if (now < this.quietUntil || m < this.rest * this.JOLT) return false;
+      if (this.jolts.length && now - this.jolts[this.jolts.length - 1] < this.GAP_MS) return false;
+      this.jolts.push(now);
+      while (this.jolts.length && now - this.jolts[0] > this.WINDOW_MS) this.jolts.shift();
+      if (this.jolts.length < this.JOLTS) return false;
+      this.jolts = [];
+      this.quietUntil = now + this.QUIET_MS;
+      return true;
+    },
+    listen() {
+      if (this.listening) return;
+      this.listening = true;
+      window.addEventListener('devicemotion', (e) => {
+        if (this.feed(e.accelerationIncludingGravity, Date.now())) this.shaken();
+      });
+    },
+    async shaken() {
+      if (this.busy || document.getElementById('feedback')) return;
+      this.busy = true;
+      const shot = await capture();
+      this.busy = false;
+      send({ kind: 'shake', shot });
+    },
+    start() {
+      const D = window.DeviceMotionEvent;
+      if (!D) return;
+      if (typeof D.requestPermission !== 'function') return this.listen();
+      const off = () => {
+        document.removeEventListener('touchend', ask, true);
+        document.removeEventListener('click', ask, true);
+      };
+      const ask = () => {
+        if (this.listening || this.asked >= 3) return off();
+        this.asked++;
+        D.requestPermission()
+          .then((r) => {
+            if (r === 'granted') {
+              this.listen();
+              off();
+            }
+          })
+          .catch((e) => console.log('[native] motion', e));
+      };
+      document.addEventListener('touchend', ask, true);
+      document.addEventListener('click', ask, true);
+    },
+  };
+
+  // The screen as it is, a JPEG 900 px high (public/vendor/modern-screenshot.mjs, loaded only now). A slow picture
+  // doesn't stop the player: after CAPTURE_MS the window opens without it.
+  const CAPTURE_MS = 2500;
+  async function capture() {
+    try {
+      const { domToJpeg } = await import('/vendor/modern-screenshot.mjs');
+      const paper =
+        [document.body, document.documentElement]
+          .map((e) => getComputedStyle(e).backgroundColor)
+          .find((c) => c && c !== 'transparent' && c !== 'rgba(0, 0, 0, 0)') || '#f0f4f8';
+      const shot = domToJpeg(document.body, {
+        width: window.innerWidth,
+        height: window.innerHeight,
+        scale: 900 / window.innerHeight,
+        quality: 0.7,
+        backgroundColor: paper,
+        style: { margin: '0', transform: `translate(${-window.scrollX}px, ${-window.scrollY}px)` },
+        onCloneEachNode: (n) => {
+          if (n.style) {
+            n.style.animation = 'none';
+            n.style.transition = 'none';
+          }
+        },
+        features: { restoreScrollPosition: true },
+        timeout: CAPTURE_MS,
+      }).catch((e) => {
+        console.log('[native] capture', e);
+        return '';
+      });
+      const url = await Promise.race([shot, new Promise((resolve) => setTimeout(resolve, CAPTURE_MS, ''))]);
+      return /^data:image\/jpeg;base64,/.test(url) && url.length < 700000 ? url : '';
+    } catch (e) {
+      console.log('[native] capture', e);
+      return '';
+    }
+  }
+
+  if (isNative) shake.start();
+
   if (isNative) {
     cap.addListener('App', 'appUrlOpen', (e) => openLink(e && e.url));
     cap

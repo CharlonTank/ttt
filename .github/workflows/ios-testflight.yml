@@ -3,7 +3,13 @@
 #
 #   gh workflow run ios-testflight.yml -R CharlonTank/ttt -f build=2                   # signed build only (artifact)
 #   gh workflow run ios-testflight.yml -R CharlonTank/ttt -f build=2 -f envoyer=true   # and upload to TestFlight
+#   gh workflow run ios-testflight.yml -R CharlonTank/ttt -f build=3 -f adhoc=true      # for friends' iPhones
 #   gh run watch -R CharlonTank/ttt
+#
+# adhoc: signed with the ad hoc profile (secret IOS_PROFILE_ADHOC: every iPhone registered in the team), exported
+# "release-testing", never uploaded; scripts/adhoc.py makes the profile, starts this, and puts the IPA on the install
+# page (push/, /install). Its web view says "MorpionApp/adhoc" in its user agent, so the game sends its "New update"
+# window to that page (src/AppVersions.elm); the store builds say "MorpionApp/store".
 #
 # The app loads https://morpion.lamdera.app in its WKWebView (capacitor.config.json, server.url): a web deploy reaches
 # the app at once, and a new build is only needed for native changes (plugins, icon, Info.plist).
@@ -26,6 +32,10 @@ on:
         default: ""
       envoyer:
         description: "Upload to TestFlight (otherwise: signed build only, kept as an artifact)"
+        type: boolean
+        default: false
+      adhoc:
+        description: "Ad hoc build for friends' iPhones (install page), never uploaded"
         type: boolean
         default: false
 
@@ -57,15 +67,19 @@ jobs:
 
       - name: Capacitor
         working-directory: ${{ env.APP_DIR }}
+        env:
+          CHANNEL: ${{ inputs.adhoc && 'adhoc' || 'store' }}
         run: |
           npm ci --no-audit --no-fund
+          node -e "const f='capacitor.config.json', c=JSON.parse(require('fs').readFileSync(f)); c.appendUserAgent='MorpionApp/'+process.env.CHANNEL; require('fs').writeFileSync(f, JSON.stringify(c, null, 2))"
+          grep appendUserAgent capacitor.config.json
           npx cap sync ios
 
       - name: Certificate and profile
         env:
           IOS_P12: ${{ secrets.IOS_P12 }}
           IOS_P12_PASSWORD: ${{ secrets.IOS_P12_PASSWORD }}
-          IOS_PROFILE: ${{ secrets.IOS_PROFILE }}
+          IOS_PROFILE: ${{ inputs.adhoc && secrets.IOS_PROFILE_ADHOC || secrets.IOS_PROFILE }}
         run: |
           KC="$RUNNER_TEMP/signature.keychain-db"
           KCP="$(uuidgen)"
@@ -108,12 +122,14 @@ jobs:
             -quiet archive
 
       - name: Signed export
+        env:
+          METHOD: ${{ inputs.adhoc && 'release-testing' || 'app-store-connect' }}
         run: |
           cat > "$RUNNER_TEMP/export.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0"><dict>
-            <key>method</key><string>app-store-connect</string>
+            <key>method</key><string>$METHOD</string>
             <key>destination</key><string>export</string>
             <key>signingStyle</key><string>manual</string>
             <key>teamID</key><string>$TEAM_ID</string>
@@ -141,7 +157,7 @@ jobs:
           retention-days: 7
 
       - name: Upload to TestFlight
-        if: ${{ inputs.envoyer }}
+        if: ${{ inputs.envoyer && !inputs.adhoc }}
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}

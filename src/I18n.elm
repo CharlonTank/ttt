@@ -130,6 +130,17 @@ type alias Translation =
     , blockedPlayers : String
     , privacyLink : String
     , supportLink : String
+    , feedbackLink : String
+    , feedbackTitle : String
+    , feedbackHint : String
+    , feedbackPlaceholder : String
+    , feedbackSend : String
+    , feedbackCancel : String
+    , feedbackThanks : String
+    , updateTitle : String
+    , updateBody : String
+    , updateButton : String
+    , updateLater : String
     }
 
 
@@ -263,6 +274,17 @@ translations lang =
             , blockedPlayers = "Joueurs bloqués"
             , privacyLink = "Confidentialité"
             , supportLink = "Aide et contact"
+            , feedbackLink = "Signaler un problème"
+            , feedbackTitle = "Signaler un problème"
+            , feedbackHint = "Qu'est-ce qui ne va pas ? Une capture de l'écran et la version de l'appli partent avec."
+            , feedbackPlaceholder = "Décris le problème…"
+            , feedbackSend = "Envoyer"
+            , feedbackCancel = "Annuler"
+            , feedbackThanks = "Merci ! C'est envoyé."
+            , updateTitle = "Nouvelle mise à jour"
+            , updateBody = "L'application a une nouvelle mise à jour. Merci de mettre à jour."
+            , updateButton = "Mettre à jour"
+            , updateLater = "Plus tard"
             }
 
         EN ->
@@ -392,6 +414,17 @@ translations lang =
             , blockedPlayers = "Blocked players"
             , privacyLink = "Privacy"
             , supportLink = "Help & contact"
+            , feedbackLink = "Report a problem"
+            , feedbackTitle = "Report a problem"
+            , feedbackHint = "What went wrong? A picture of the screen and the app's version go with it."
+            , feedbackPlaceholder = "Describe the problem…"
+            , feedbackSend = "Send"
+            , feedbackCancel = "Cancel"
+            , feedbackThanks = "Thanks! It's sent."
+            , updateTitle = "New update"
+            , updateBody = "The app has a new update. Please update."
+            , updateButton = "Update"
+            , updateLater = "Later"
             }
 
 
