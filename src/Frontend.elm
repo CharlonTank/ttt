@@ -1194,6 +1194,10 @@ updateFromBackend msg model =
                 -- A finished game the player already left: don't pull them back into it
                 ( model, Command.none )
 
+            else if Maybe.andThen .ending previous /= Nothing then
+                -- Every reconnection sends the last finished game again: this screen already has its ending
+                ( model, Command.none )
+
             else
                 ( { model
                     | frontendGame = Just (OnlineGame game)
@@ -2227,6 +2231,10 @@ viewStatusOnline ({ t, c } as userConfig) model game =
         secondsLeft =
             Basics.max 0 ((Effect.Time.posixToMillis game.turnDeadline - Effect.Time.posixToMillis model.now + 999) // 1000)
 
+        -- The server settles a turn within a second of its deadline: still nothing after 3 s, this phone is cut off
+        cutOff =
+            Effect.Time.posixToMillis model.now - Effect.Time.posixToMillis game.turnDeadline > 3000
+
         seatLine seat side isMe =
             div
                 [ style "display" "flex"
@@ -2280,7 +2288,10 @@ viewStatusOnline ({ t, c } as userConfig) model game =
                                 ]
                                 [ text seat.name ]
                         ]
-                    , if not isMe && game.opponentAway then
+                    , if isMe then
+                        span [ style "opacity" "0.6" ] [ text t.youTag ]
+
+                      else if game.opponentAway then
                         span [ style "opacity" "0.6" ] [ text t.opponentAway ]
 
                       else
@@ -2310,7 +2321,10 @@ viewStatusOnline ({ t, c } as userConfig) model game =
 
                 Nothing ->
                     [ text
-                        (if myTurn then
+                        (if cutOff then
+                            t.opponentAway
+
+                         else if myTurn then
                             t.yourTurn
 
                          else

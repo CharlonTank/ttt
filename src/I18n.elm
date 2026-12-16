@@ -57,6 +57,7 @@ type alias Translation =
     , logoutButton : String
     , leaderboardTitle : String
     , opponentAway : String
+    , youTag : String
     , gameOver : String
     , opponentResigned : String
     , opponentTimedOut : String
@@ -214,10 +215,11 @@ translations lang =
             , logoutButton = "Se déconnecter"
             , leaderboardTitle = "Classement"
             , opponentAway = "(reconnexion…)"
+            , youTag = "(toi)"
             , gameOver = "Partie terminée"
             , opponentResigned = "Ton adversaire a abandonné"
             , opponentTimedOut = "Ton adversaire n'a pas joué à temps"
-            , youTimedOut = "Temps écoulé deux fois de suite"
+            , youTimedOut = "Tu n'as pas joué à temps"
             , promoted = "Promu"
             , playAgain = "Rejouer"
             , tierUnranked = "Non classé"
@@ -367,10 +369,11 @@ translations lang =
             , logoutButton = "Log out"
             , leaderboardTitle = "Leaderboard"
             , opponentAway = "(reconnecting…)"
+            , youTag = "(you)"
             , gameOver = "Game over"
             , opponentResigned = "Your opponent resigned"
             , opponentTimedOut = "Your opponent ran out of time"
-            , youTimedOut = "Out of time twice in a row"
+            , youTimedOut = "You ran out of time"
             , promoted = "Promoted"
             , playAgain = "Play again"
             , tierUnranked = "Unranked"

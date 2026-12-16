@@ -971,7 +971,97 @@ endToEndTests =
                 ]
             )
         ]
+    , cutOffTest "A game that ended while the phone was cut off: the reconnection shows its ending"
+        (\client ->
+            [ Effect.Test.backendUpdate 100 (ClientConnected s0 client.clientId)
+            , client.checkModel 500 (onlineGame (\_ game -> game.ending /= Nothing) "the reconnection doesn't show the ending")
+            , client.click 100 (Dom.id "back-to-menu-button")
+            , Effect.Test.backendUpdate 100 (ClientConnected s0 client.clientId)
+            , client.checkModel 500
+                (\model ->
+                    if model.route == HomeRoute then
+                        Ok ()
+
+                    else
+                        Err "a later reconnection pulls the player back into the finished game"
+                )
+            ]
+        )
+    , cutOffTest "Forfeit on a game that already ended shows its ending"
+        (\client ->
+            [ client.click 100 (Dom.id "forfeit-button")
+            , client.click 100 (Dom.id "forfeit-confirm")
+            , client.checkModel 500 (onlineGame (\_ game -> game.ending /= Nothing) "Forfeit does nothing")
+            ]
+        )
     ]
+
+
+onlineGame : (FrontendModel -> FrontendOnlineGame -> Bool) -> String -> FrontendModel -> Result String ()
+onlineGame check problem model =
+    case model.frontendGame of
+        Just (OnlineGame game) ->
+            if check model game then
+                Ok ()
+
+            else
+                Err problem
+
+        _ ->
+            Err "no online game"
+
+
+{-| Raphael's game of 16/12: two guests play, then nothing from the server reaches them between 5 and 50 s, and the
+turn runs out meanwhile. The steps given start at 52 s or so, with the first player's screen still at 0.
+-}
+cutOffTest name steps =
+    let
+        app =
+            Backend.app_
+
+        cut ( model, cmd ) =
+            let
+                sinceStart =
+                    Effect.Time.posixToMillis model.now - t0
+            in
+            if sinceStart > 5000 && sinceStart < 50000 then
+                ( model, Effect.Command.none )
+
+            else
+                ( model, cmd )
+    in
+    Effect.Test.start name
+        (Time.millisToPosix t0)
+        { config | backendApp = { app | update = \msg model -> cut (app.update msg model) } }
+        [ Effect.Test.connectFrontend 0
+            s0
+            "/"
+            phone
+            (\client0 ->
+                [ client0.click 1200 (Dom.id "start-online-game-button")
+                , Effect.Test.connectFrontend 0
+                    s1
+                    "/"
+                    phone
+                    (\client1 ->
+                        [ client1.click 1300 (Dom.id "start-online-game-button")
+                        , client0.checkModel 1000 (onlineGame (\_ game -> game.ending == Nothing) "the game is over at once")
+                        , Effect.Test.backendUpdate 3000 (ClientDisconnected s0 client0.clientId)
+                        , Effect.Test.backendUpdate 0 (ClientDisconnected s1 client1.clientId)
+                        , client0.checkModel 45000
+                            (onlineGame
+                                (\model game ->
+                                    (game.ending == Nothing)
+                                        && (Effect.Time.posixToMillis model.now > Effect.Time.posixToMillis game.turnDeadline)
+                                )
+                                "the screen should still show the game at 0"
+                            )
+                        ]
+                            ++ steps client0
+                    )
+                ]
+            )
+        ]
 
 
 

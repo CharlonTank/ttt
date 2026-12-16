@@ -14,6 +14,7 @@ module Ladder exposing
     , leaderboard
     , leave
     , liveGameOf
+    , lastEndedGameOf
     , move
     , myProfile
     , profileMessage
@@ -400,17 +401,19 @@ connectedHelp sessionId clientId key model2 =
         , Effect.Lamdera.sendToFrontend clientId (MatchmakingToFrontend (isQueued key model2))
         , case liveGameOf key model2 of
             Just game ->
-                let
-                    frontendGame =
-                        toFrontendGame key game
-                in
                 Command.batch
-                    [ Effect.Lamdera.sendToFrontend clientId (GameToFrontend { frontendGame | serverNow = model2.now })
+                    [ sendGameToClient clientId key game model2
                     , sendToOpponent key game model2
                     ]
 
             Nothing ->
-                Command.none
+                -- It may have ended while this player was cut off: their screen still shows it running, its clock at 0
+                case lastEndedGameOf key model2 of
+                    Just game ->
+                        sendGameToClient clientId key game model2
+
+                    Nothing ->
+                        Command.none
         ]
     )
 
@@ -479,6 +482,15 @@ liveGameOf : PlayerKey -> BackendModel -> Maybe ServerGame
 liveGameOf key model =
     SeqDict.values model.games
         |> List.Extra.find (\game -> game.x.player == key || game.o.player == key)
+
+
+{-| The player's latest finished game, while it is kept (keepFinishedMs).
+-}
+lastEndedGameOf : PlayerKey -> BackendModel -> Maybe ServerGame
+lastEndedGameOf key model =
+    SeqDict.values model.finishedGames
+        |> List.filter (\game -> game.x.player == key || game.o.player == key)
+        |> List.Extra.maximumBy (\game -> Effect.Time.posixToMillis game.startedAt)
 
 
 inLiveGame : PlayerKey -> BackendModel -> Bool
@@ -1043,6 +1055,32 @@ resultFor side winner =
 
 sendGameTo : PlayerKey -> ServerGame -> BackendModel -> Cmd
 sendGameTo key game model =
+    sendTo key (gameMessage key game model) model
+
+
+sendGameToClient : ClientId -> PlayerKey -> ServerGame -> BackendModel -> Cmd
+sendGameToClient clientId key game model =
+    Effect.Lamdera.sendToFrontend clientId (gameMessage key game model)
+
+
+{-| A move or a forfeit on a game that is over: the player's screen missed the end, so send it again.
+-}
+resendEnding : PlayerKey -> Id GameId -> BackendModel -> Cmd
+resendEnding key gameId model =
+    case SeqDict.get gameId model.finishedGames of
+        Just game ->
+            if game.x.player == key || game.o.player == key then
+                sendGameTo key game model
+
+            else
+                Command.none
+
+        Nothing ->
+            Command.none
+
+
+gameMessage : PlayerKey -> ServerGame -> BackendModel -> ToFrontend
+gameMessage key game model =
     let
         opponentKey =
             if game.x.player == key then
@@ -1054,14 +1092,11 @@ sendGameTo key game model =
         frontendGame =
             toFrontendGame key game
     in
-    sendTo key
-        (GameToFrontend
-            { frontendGame
-                | opponentAway = game.ending == Nothing && not (isOnline opponentKey model)
-                , serverNow = model.now
-            }
-        )
-        model
+    GameToFrontend
+        { frontendGame
+            | opponentAway = game.ending == Nothing && not (isOnline opponentKey model)
+            , serverNow = model.now
+        }
 
 
 {-| A move sent by a player: it must be their game, their turn, and legal.
@@ -1085,7 +1120,7 @@ move sessionId gameId wanted model =
                 ( model, sendGameTo key game model )
 
         Nothing ->
-            ( model, Command.none )
+            ( model, resendEnding key gameId model )
 
 
 {-| Plays a legal move for the side to move. `forced` is the server playing
@@ -1198,7 +1233,7 @@ abandon sessionId gameId model =
                 ( model, Command.none )
 
         Nothing ->
-            ( model, Command.none )
+            ( model, resendEnding key gameId model )
 
 
 {-| Leaving a game before this many moves aborts it (as on Lichess, before both
@@ -1426,9 +1461,16 @@ timeOut game model =
     in
     case seat.player of
         BotKey _ ->
-            -- A bot never runs out of time; its move is on the way
-            ( { model | games = SeqDict.insert game.id { game | turnDeadline = Effect.Time.millisToPosix (nowMs model + turnMs) } model.games }
-            , Command.none
+            -- A bot never runs out of time. Its move was lost (a deploy drops the sleeping ones): schedule it again
+            let
+                game2 =
+                    { game | turnDeadline = Effect.Time.millisToPosix (nowMs model + turnMs) }
+
+                ( model2, botCmd ) =
+                    scheduleBot game2 { model | games = SeqDict.insert game.id game2 model.games }
+            in
+            ( model2
+            , Command.batch [ sendGameTo game2.x.player game2 model2, sendGameTo game2.o.player game2 model2, botCmd ]
             )
 
         _ ->
