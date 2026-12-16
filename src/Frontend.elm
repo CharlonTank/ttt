@@ -2443,8 +2443,8 @@ viewLanguageSelector : UserConfig -> FrontendModel -> Html FrontendMsg
 viewLanguageSelector ({ t, c } as userConfig) model =
     div
         [ style "position" "absolute"
-        , style "top" "5px"
-        , style "right" "20px"
+        , style "top" "calc(5px + env(safe-area-inset-top, 0px))"
+        , style "right" "calc(20px + env(safe-area-inset-right, 0px))"
         , style "display" "flex"
         , style "gap" "10px"
         , style "align-items" "center"
@@ -2466,8 +2466,8 @@ viewSoundButton : UserConfig -> FrontendModel -> Html FrontendMsg
 viewSoundButton ({ t, c } as userConfig) model =
     div
         [ style "position" "absolute"
-        , style "top" "5px"
-        , style "left" "20px"
+        , style "top" "calc(5px + env(safe-area-inset-top, 0px))"
+        , style "left" "calc(20px + env(safe-area-inset-left, 0px))"
         , style "display" "flex"
         , style "gap" "10px"
         , style "align-items" "center"
@@ -3944,6 +3944,26 @@ feedbackContext model =
         ([ "page : " ++ page
         , "appli : " ++ installed
         , "langue : " ++ languageToString model.localStorage.language
+        , "profil affiché : "
+            ++ (case model.me of
+                    Just me ->
+                        "« " ++ me.name ++ " » " ++ Rating.label me.rating
+                            ++ (if me.signedIn then
+                                    ", compte"
+
+                                else
+                                    ", invité"
+                               )
+                            ++ (if me.apple then
+                                    ", Apple"
+
+                                else
+                                    ""
+                               )
+
+                    Nothing ->
+                        "aucun"
+               )
         , "en file d'attente : "
             ++ (if model.inMatchmaking then
                     "oui"

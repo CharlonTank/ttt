@@ -1,3 +1,7 @@
+<!-- The page goes under the iPhone's clock and battery (the app's web view fills the screen): with viewport-fit=cover
+     the browser gives their height (env(safe-area-inset-top)) and the top buttons sit below them. Charles, 16/12/2026:
+     « Le haut de l'écran est caché par les trucs natif d'iphone ». Lamdera writes the viewport tag before this file. -->
+<script>(function () { var m = document.querySelector('meta[name=viewport]'); if (m && m.content.indexOf('viewport-fit') < 0) m.content += ', viewport-fit=cover'; })();</script>
 <!-- iOS specific meta tags -->
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
