@@ -104,6 +104,8 @@ type alias Translation =
     , appleHint : String
     , appleLink : String
     , appleLinked : String
+    , appleHaveAccount : String
+    , appleLoginHint : String
     , setPasswordHint : String
     , setPasswordButton : String
     , deleteWithApple : String
@@ -262,6 +264,8 @@ translations lang =
             , appleHint = "Ton profil invité, classement compris, devient ton compte. Le même sur tous tes appareils Apple. Déjà un compte ? Connecte-toi en dessous, puis relie Apple dans ton profil."
             , appleLink = "Relier à mon identifiant Apple"
             , appleLinked = "Relié à ton identifiant Apple"
+            , appleHaveAccount = "J'ai déjà un compte"
+            , appleLoginHint = "Connecte-toi à ton compte : ton identifiant Apple passe dessus, et ce profil vide disparaît."
             , setPasswordHint = "Choisis un mot de passe pour te connecter aussi sur le site et sur Android."
             , setPasswordButton = "Choisir ce mot de passe"
             , deleteWithApple = "Supprimer avec Apple"
@@ -416,6 +420,8 @@ translations lang =
             , appleHint = "Your guest profile, rating included, becomes your account. The same on all your Apple devices. Already have an account? Log in below, then link Apple in your profile."
             , appleLink = "Link my Apple ID"
             , appleLinked = "Linked to your Apple ID"
+            , appleHaveAccount = "I already have an account"
+            , appleLoginHint = "Log in to your account: your Apple ID moves to it, and this empty profile goes away."
             , setPasswordHint = "Choose a password to sign in on the website and on Android too."
             , setPasswordButton = "Choose this password"
             , deleteWithApple = "Delete with Apple"

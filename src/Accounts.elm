@@ -30,7 +30,9 @@ account holds at most one Apple id.
     (`NoPassword`: its first password needs no old one, then it signs in on
     the web and Android too). An Apple id held by an empty account (no
     password, no game) goes to the account signed in here, and the empty
-    one goes away (`takeApple`).
+    one goes away (`takeApple`). Signed in to such an empty account, one
+    can also log in to another account with its password: the Apple id goes
+    along, unless that account has its own.
   - apple AppleDelete: a fresh token of the account's own Apple id erases an
     account that has no password.
 
@@ -248,7 +250,27 @@ register sessionId wantedName password model0 =
 
 login : SessionId -> String -> String -> BackendModel -> ( BackendModel, Cmd )
 login sessionId name password model =
-    if SeqDict.member sessionId model.signedIn then
+    let
+        -- Signed in to an account the Apple sheet made by mistake: its owner logs in to
+        -- their real account from there, and the Apple id goes along (owner 17/12/2026)
+        fromEmptyApple =
+            SeqDict.get sessionId model.signedIn
+                |> Maybe.andThen (\id -> SeqDict.get id model.accounts |> Maybe.map (Tuple.pair id))
+                |> Maybe.andThen
+                    (\( id, account ) ->
+                        case appleOf id model of
+                            Just sub ->
+                                if isEmptyAppleAccount id account model then
+                                    Just { sub = sub, id = id, account = account }
+
+                                else
+                                    Nothing
+
+                            Nothing ->
+                                Nothing
+                    )
+    in
+    if SeqDict.member sessionId model.signedIn && fromEmptyApple == Nothing then
         ( model, reply sessionId OpLogin (Just AlreadySignedIn) )
 
     else if isLocked name model then
@@ -292,7 +314,26 @@ login sessionId name password model =
                                 |> carryBlocks sessionId accountId
                                 |> clearFailures name
                     in
-                    ( model2, Command.batch [ sendProfile sessionId model2, reply sessionId OpLogin Nothing ] )
+                    case fromEmptyApple of
+                        Just empty ->
+                            if appleOf accountId model2 == Nothing then
+                                takeApple OpLogin sessionId empty.sub accountId empty.id empty.account model2
+
+                            else
+                                -- This account has its own Apple id: the empty one stays, without this device
+                                let
+                                    model3 =
+                                        { model2
+                                            | accounts =
+                                                SeqDict.update empty.id
+                                                    (Maybe.map (\a -> { a | sessions = List.filter ((/=) sessionId) a.sessions }))
+                                                    model2.accounts
+                                        }
+                                in
+                                ( model3, Command.batch [ sendProfile sessionId model3, reply sessionId OpLogin Nothing ] )
+
+                        Nothing ->
+                            ( model2, Command.batch [ sendProfile sessionId model2, reply sessionId OpLogin Nothing ] )
 
             Nothing ->
                 -- Same work and same answer as a wrong password
@@ -487,7 +528,7 @@ appleChecked sessionId op result model0 =
                                     ( model, reply sessionId OpApple (Just OtherApple) )
 
                                 else if isEmptyAppleAccount accountId empty model then
-                                    takeApple sessionId sub signedInto accountId empty model
+                                    takeApple OpApple sessionId sub signedInto accountId empty model
 
                                 else
                                     ( model, reply sessionId OpApple (Just AppleElsewhere) )
@@ -581,8 +622,8 @@ isEmptyAppleAccount accountId account model =
 (`isEmptyAppleAccount`), which goes away; the devices that were signed in to
 it are signed in to this account, as the same person's Apple devices.
 -}
-takeApple : SessionId -> String -> String -> String -> Account -> BackendModel -> ( BackendModel, Cmd )
-takeApple sessionId sub accountId emptyId empty model =
+takeApple : AccountOp -> SessionId -> String -> String -> String -> Account -> BackendModel -> ( BackendModel, Cmd )
+takeApple op sessionId sub accountId emptyId empty model =
     let
         devices =
             List.filter ((/=) sessionId) empty.sessions
@@ -642,7 +683,7 @@ takeApple sessionId sub accountId emptyId empty model =
     ( model1
     , Command.batch
         (sendProfile sessionId model1
-            :: reply sessionId OpApple Nothing
+            :: reply sessionId op Nothing
             :: List.map (\sid -> sendProfile sid model1) devices
         )
     )

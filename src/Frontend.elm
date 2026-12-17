@@ -3431,9 +3431,25 @@ viewAccount ({ t, c } as userConfig) model =
                             , if me.hasPassword then
                                 text ""
 
+                              else if me.apple && me.games == 0 && form.mode == LoginMode then
+                                -- From the account the Apple sheet made by mistake, log in to the real one:
+                                -- the Apple id goes along (owner 17/12/2026, « je retombe sur chloeguerin »)
+                                div [ style "display" "flex", style "flex-direction" "column", style "gap" "8px", Dom.idToAttribute (Dom.id "apple-login") ]
+                                    [ div [ style "font-size" "0.6em", style "opacity" "0.8" ] [ text t.appleLoginHint ]
+                                    , viewTextInput c { id = "account-name", label = t.pseudoOrEmailLabel, value = form.name, kind = "text", onChange = UpdateAccountName, autocomplete = "username" }
+                                    , viewTextInput c { id = "account-password", label = t.passwordLabel, value = form.password, kind = "password", onChange = UpdateAccountPassword, autocomplete = "current-password" }
+                                    , button (Button.primary userConfig ++ submitAttrs (form.name /= "" && form.password /= "") AccountSubmitted ++ [ Dom.idToAttribute (Dom.id "account-submit") ]) [ text t.loginTitle ]
+                                    , button (Button.secondary userConfig ++ [ onClick (SetAccountMode CreateAccountMode) ]) [ text t.cancelAbandon ]
+                                    ]
+
                               else
                                 div [ style "display" "flex", style "flex-direction" "column", style "gap" "8px", Dom.idToAttribute (Dom.id "set-password") ]
-                                    [ div [ style "font-size" "0.6em", style "opacity" "0.8" ] [ text t.setPasswordHint ]
+                                    [ if me.apple && me.games == 0 then
+                                        button (Button.secondary userConfig ++ [ onClick (SetAccountMode LoginMode), Dom.idToAttribute (Dom.id "apple-have-account") ]) [ text t.appleHaveAccount ]
+
+                                      else
+                                        text ""
+                                    , div [ style "font-size" "0.6em", style "opacity" "0.8" ] [ text t.setPasswordHint ]
                                     , viewTextInput c { id = "new-password", label = t.passwordLabel, value = form.password, kind = "password", onChange = UpdateAccountPassword, autocomplete = "new-password" }
                                     , button (Button.primary userConfig ++ submitAttrs (form.password /= "") SetPasswordSubmitted ++ [ Dom.idToAttribute (Dom.id "set-password-submit") ]) [ text t.setPasswordButton ]
                                     ]

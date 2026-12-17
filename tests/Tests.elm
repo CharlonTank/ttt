@@ -972,6 +972,29 @@ endToEndTests =
                 ]
             )
         ]
+    , Effect.Test.start "The Apple sheet made an empty account: « I already have an account » logs in to the real one, Apple id included"
+        (Time.millisToPosix t0)
+        config
+        [ Effect.Test.connectFrontend 0
+            s0
+            "/"
+            phone
+            (\client ->
+                [ client.click 1500 (Dom.id "profile-chip")
+                , client.input 100 (Dom.id "account-name") "Charlon"
+                , client.input 100 (Dom.id "account-password") "secret1"
+                , client.click 100 (Dom.id "account-submit")
+                , client.click 500 (Dom.id "logout")
+                , Effect.Test.backendUpdate 500 (AppleChecked s0 AppleIn (Ok "apple-1"))
+                , client.checkModel 500 (checkMe (\me -> if me.signedIn && me.apple && me.name /= "Charlon" then Ok () else Err "Apple didn't make an empty account"))
+                , client.click 100 (Dom.id "apple-have-account")
+                , client.input 100 (Dom.id "account-name") "Charlon"
+                , client.input 100 (Dom.id "account-password") "secret1"
+                , client.click 100 (Dom.id "account-submit")
+                , client.checkModel 500 (checkMe (\me -> if me.signedIn && me.apple && me.hasPassword && me.name == "Charlon" then Ok () else Err "not on Charlon with Apple"))
+                ]
+            )
+        ]
     , cutOffTest "A game that ended while the phone was cut off: the reconnection shows its ending"
         (\client ->
             [ Effect.Test.backendUpdate 100 (ClientConnected s0 client.clientId)
@@ -1271,4 +1294,49 @@ appleTests =
                 |> apple s1 "apple-1"
                 |> (\m -> ( me s1 m |> .apple, me s0 m |> .name, SeqDict.size m.accounts ))
                 |> Expect.equal ( False, guestName, 2 )
+    , test "from an empty account made with Apple, logging in to another account takes the Apple id along; the empty one goes" <|
+        \_ ->
+            Accounts.register s1 "Charlon" "secret1" viaApple
+                |> drop
+                |> Accounts.logout s1
+                |> drop
+                |> Accounts.login s0 "Charlon" "secret1"
+                |> drop
+                |> (\m -> ( me s0 m |> (\p -> ( p.name, p.apple, p.hasPassword )), SeqDict.size m.accounts, SeqDict.size m.appleIds ))
+                |> Expect.equal ( ( "Charlon", True, True ), 1, 1 )
+    , test "from the empty account, a wrong password changes nothing, and an account made with Apple that has played logs out first" <|
+        \_ ->
+            let
+                charlon =
+                    Accounts.register s1 "Charlon" "secret1" viaApple |> drop |> Accounts.logout s1 |> drop
+
+                played =
+                    { charlon
+                        | accounts =
+                            SeqDict.map
+                                (\_ a ->
+                                    if a.password == NoPassword then
+                                        { a | profile = (\p -> { p | games = 1 }) a.profile }
+
+                                    else
+                                        a
+                                )
+                                charlon.accounts
+                    }
+            in
+            ( Accounts.login s0 "Charlon" "wrong12" charlon |> drop |> me s0 |> .name
+            , Accounts.login s0 "Charlon" "secret1" played |> drop |> me s0 |> .name
+            )
+                |> Expect.equal ( guestName, guestName )
+    , test "from the empty account, logging in to an account with its own Apple id leaves the empty one as it was" <|
+        \_ ->
+            Accounts.register s1 "Charlon" "secret1" viaApple
+                |> drop
+                |> apple s1 "apple-2"
+                |> Accounts.logout s1
+                |> drop
+                |> Accounts.login s0 "Charlon" "secret1"
+                |> drop
+                |> (\m -> ( me s0 m |> .name, SeqDict.size m.accounts, SeqDict.values m.accounts |> List.concatMap .sessions |> List.length ))
+                |> Expect.equal ( "Charlon", 2, 1 )
     ]
