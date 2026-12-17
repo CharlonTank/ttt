@@ -1242,6 +1242,11 @@ updateFromBackend msg model =
                         OpRename ->
                             ( { model | accountForm = { form | waiting = False, renaming = Nothing } }, Command.none )
 
+                        OpLogout ->
+                            -- Logged out to sign in to another account, most of the time
+                            -- (owner 17/12/2026, from the account the Apple sheet made by mistake)
+                            ( { model | accountForm = { emptyAccountForm | mode = LoginMode } }, Command.none )
+
                         _ ->
                             -- Signed in, out, or deleted: the profile has come with it
                             ( { model | accountForm = emptyAccountForm }, Command.none )

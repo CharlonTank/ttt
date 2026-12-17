@@ -963,6 +963,7 @@ endToEndTests =
                 , client.checkModel 500 (checkMe (\me -> if me.signedIn && me.name == "Charlon" then Ok () else Err "not registered"))
                 , client.click 100 (Dom.id "logout")
                 , client.checkModel 500 (checkMe (\me -> if not me.signedIn && me.name /= "Charlon" then Ok () else Err "still signed in"))
+                , client.checkModel 100 (\model -> if model.accountForm.mode == LoginMode then Ok () else Err "the logout doesn't open the login tab")
                 , client.click 100 (Dom.id "tab-login")
                 , client.input 100 (Dom.id "account-name") "charlon"
                 , client.input 100 (Dom.id "account-password") "secret1"
@@ -1243,4 +1244,31 @@ appleTests =
                 |> me s0
                 |> .name
                 |> Expect.equal "Doublon2"
+    , test "an account with a password takes the Apple id of an empty account the Apple sheet made; the empty one goes, its devices follow" <|
+        \_ ->
+            Accounts.register s1 "Charlon" "secret1" viaApple
+                |> drop
+                |> apple s1 "apple-1"
+                |> (\m ->
+                        ( ( me s1 m |> (\p -> ( p.name, p.apple, p.hasPassword ))
+                          , me s0 m |> (\p -> ( p.name, p.signedIn ))
+                          )
+                        , ( SeqDict.size m.accounts, SeqDict.size m.appleIds )
+                        )
+                   )
+                |> Expect.equal ( ( ( "Charlon", True, True ), ( "Charlon", True ) ), ( 1, 1 ) )
+    , test "an account made with Apple that has played keeps its Apple id" <|
+        \_ ->
+            let
+                played =
+                    { viaApple
+                        | accounts =
+                            SeqDict.map (\_ a -> { a | profile = (\p -> { p | games = 1 }) a.profile }) viaApple.accounts
+                    }
+            in
+            Accounts.register s1 "Charlon" "secret1" played
+                |> drop
+                |> apple s1 "apple-1"
+                |> (\m -> ( me s1 m |> .apple, me s0 m |> .name, SeqDict.size m.accounts ))
+                |> Expect.equal ( False, guestName, 2 )
     ]

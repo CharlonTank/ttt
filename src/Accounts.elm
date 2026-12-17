@@ -28,7 +28,9 @@ account holds at most one Apple id.
     (like login); else this device's account gets it; else this guest becomes
     an account reached with Apple, its pseudo kept and no password
     (`NoPassword`: its first password needs no old one, then it signs in on
-    the web and Android too).
+    the web and Android too). An Apple id held by an empty account (no
+    password, no game) goes to the account signed in here, and the empty
+    one goes away (`takeApple`).
   - apple AppleDelete: a fresh token of the account's own Apple id erases an
     account that has no password.
 
@@ -479,7 +481,19 @@ appleChecked sessionId op result model0 =
                         ( model, Command.batch [ sendProfile sessionId model, reply sessionId OpApple Nothing ] )
 
                     else
-                        ( model, reply sessionId OpApple (Just AppleElsewhere) )
+                        case SeqDict.get accountId model.accounts of
+                            Just empty ->
+                                if appleOf signedInto model /= Nothing then
+                                    ( model, reply sessionId OpApple (Just OtherApple) )
+
+                                else if isEmptyAppleAccount accountId empty model then
+                                    takeApple sessionId sub signedInto accountId empty model
+
+                                else
+                                    ( model, reply sessionId OpApple (Just AppleElsewhere) )
+
+                            Nothing ->
+                                appleChecked sessionId op result { model | appleIds = SeqDict.remove sub model.appleIds }
 
                 ( Just accountId, Nothing ) ->
                     case SeqDict.get accountId model.accounts of
@@ -548,6 +562,90 @@ appleChecked sessionId op result model0 =
 
                         Nothing ->
                             ( model, reply sessionId OpApple (Just NotSignedIn) )
+
+
+{-| An account the Apple sheet made by mistake: no password, no game, not
+playing nor waiting. Only its Apple id reaches it, so nothing is lost when the
+Apple id goes to another account (owner 17/12/2026: he tapped « Continue with
+Apple » on the iPhone and got a new « chloeguerin », when he is Charlon).
+-}
+isEmptyAppleAccount : String -> Account -> BackendModel -> Bool
+isEmptyAppleAccount accountId account model =
+    (account.password == NoPassword)
+        && (account.profile.games == 0)
+        && not (Ladder.inLiveGame (AccountKey accountId) model)
+        && not (Ladder.isQueued (AccountKey accountId) model)
+
+
+{-| The account signed in here takes the Apple id of an empty account
+(`isEmptyAppleAccount`), which goes away; the devices that were signed in to
+it are signed in to this account, as the same person's Apple devices.
+-}
+takeApple : SessionId -> String -> String -> String -> Account -> BackendModel -> ( BackendModel, Cmd )
+takeApple sessionId sub accountId emptyId empty model =
+    let
+        devices =
+            List.filter ((/=) sessionId) empty.sessions
+
+        rekey key =
+            if key == AccountKey emptyId then
+                AccountKey accountId
+
+            else
+                key
+
+        model1 =
+            { model
+                | accounts =
+                    model.accounts
+                        |> SeqDict.remove emptyId
+                        |> SeqDict.update accountId
+                            (Maybe.map
+                                (\account ->
+                                    { account
+                                        | sessions =
+                                            account.sessions ++ List.filter (\sid -> not (List.member sid account.sessions)) devices
+                                    }
+                                )
+                            )
+                , signedIn =
+                    SeqDict.map
+                        (\_ id ->
+                            if id == emptyId then
+                                accountId
+
+                            else
+                                id
+                        )
+                        model.signedIn
+                , blocks =
+                    case SeqDict.get (AccountKey emptyId) model.blocks of
+                        Just fromEmpty ->
+                            let
+                                mine =
+                                    SeqDict.get (AccountKey accountId) model.blocks |> Maybe.withDefault []
+
+                                added =
+                                    List.filter (\b -> not (List.any (\m -> m.ref == b.ref) mine)) fromEmpty
+                            in
+                            model.blocks
+                                |> SeqDict.remove (AccountKey emptyId)
+                                |> SeqDict.insert (AccountKey accountId) (List.take 200 (added ++ mine))
+
+                        Nothing ->
+                            model.blocks
+                , reports = List.map (\r -> { r | from = rekey r.from }) model.reports
+                , appleIds = SeqDict.insert sub accountId model.appleIds
+            }
+                |> clearFailures empty.profile.name
+    in
+    ( model1
+    , Command.batch
+        (sendProfile sessionId model1
+            :: reply sessionId OpApple Nothing
+            :: List.map (\sid -> sendProfile sid model1) devices
+        )
+    )
 
 
 {-| The guest's pseudo, or the same with a number when an account or a bot has it. -}
