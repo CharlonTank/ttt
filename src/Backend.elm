@@ -8,6 +8,7 @@ import Effect.Lamdera exposing (ClientId, SessionId)
 import Effect.Subscription as Subscription exposing (Subscription)
 import Effect.Time
 import Feedback
+import History
 import Lamdera
 import Ladder
 import Push
@@ -63,6 +64,7 @@ init =
       , trusted = []
       , admins = []
       , appleIds = SeqDict.empty
+      , history = []
       }
     , Command.none
     )
@@ -154,6 +156,19 @@ updateFromFrontend sessionId clientId msg model =
 
         RequestLeaderboardToBackend ->
             ( model, Effect.Lamdera.sendToFrontend clientId (LeaderboardToFrontend (Ladder.leaderboard sessionId model)) )
+
+        RequestMyGamesToBackend ->
+            ( model
+            , Effect.Lamdera.sendToFrontend clientId
+                (MyGamesToFrontend (History.gamesOf (Ladder.keyOf sessionId model) model.history))
+            )
+
+        RequestReplayToBackend gameId ->
+            -- A game that isn't kept and a game of other players get the same answer
+            ( model
+            , Effect.Lamdera.sendToFrontend clientId
+                (ReplayToFrontend gameId (History.replayOf (Ladder.keyOf sessionId model) gameId model.history))
+            )
 
         RegisterPushToBackend token language ->
             ( Push.register sessionId token language model, Command.none )

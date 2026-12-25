@@ -15,15 +15,21 @@ import Feedback
 import Expect
 import Frontend
 import GameLogic
+import History
+import History.View as HistoryView
 import I18n exposing (Language(..))
+import Id exposing (Id(..))
 import Ladder
 import Names
 import Push
 import Rating
 import SeqDict
 import Test exposing (Test, describe, test)
+import Test.Html.Query as Query
+import Test.Html.Selector as Selector
 import Time
 import Types exposing (..)
+import UUID
 import Url
 
 
@@ -41,6 +47,7 @@ suite =
         , describe "Feedback and admins" feedbackTests
         , describe "Sign in with Apple" appleTests
         , describe "App updates" updateTests
+        , describe "My games and replay" historyTests
         , describe "End to end" (List.map Effect.Test.toTest endToEndTests)
         ]
 
@@ -1078,7 +1085,165 @@ endToEndTests =
             , client.checkModel 500 (onlineGame (\_ game -> game.ending /= Nothing) "Forfeit does nothing")
             ]
         )
+    , replayTest
     ]
+
+
+{-| Two guests play a whole game. One watches it again from the result window, then from « My games »; a stranger with
+the replay's address gets nothing.
+-}
+replayTest : Effect.Test.EndToEndTest ToBackend FrontendMsg FrontendModel ToFrontend BackendMsg BackendModel
+replayTest =
+    let
+        moves =
+            Tuple.first friendGame
+
+        total =
+            List.length moves
+
+        isX model =
+            case model.frontendGame of
+                Just (OnlineGame game) ->
+                    game.selfSide == X
+
+                _ ->
+                    False
+
+        showsReplay position boards client =
+            client.checkView 100
+                (Query.find [ Selector.id "replay-position" ]
+                    >> Query.has [ Selector.text ("Move " ++ String.fromInt position ++ " / " ++ String.fromInt total) ]
+                )
+                :: (case boards of
+                        Just expected ->
+                            [ client.checkModel 0
+                                (\model ->
+                                    case model.replay of
+                                        ReplayOpen replay ->
+                                            if replay.boards == expected then
+                                                Ok ()
+
+                                            else
+                                                Err "the replay shows another board"
+
+                                        _ ->
+                                            Err "no replay"
+                                )
+                            ]
+
+                        Nothing ->
+                            []
+                   )
+
+        noResultWindow client =
+            client.checkView 0 (Query.hasNot [ Selector.id "online-result" ])
+    in
+    Effect.Test.start "Watch the game that just ended again, find it in My games, step through it"
+        (Time.millisToPosix t0)
+        config
+        [ Effect.Test.connectFrontend 0
+            s0
+            "/"
+            phone
+            (\client0 ->
+                [ client0.click 1500 (Dom.id "profile-chip")
+                , client0.click 100 (Dom.id "my-games")
+                , client0.checkView 500 (Query.has [ Selector.id "no-games" ])
+                , client0.click 100 (Dom.id "my-games-back")
+                , client0.click 100 (Dom.id "account-back")
+                , client0.click 100 (Dom.id "start-online-game-button")
+                , Effect.Test.connectFrontend 0
+                    s1
+                    "/"
+                    phone
+                    (\client1 ->
+                        [ client1.click 1300 (Dom.id "start-online-game-button")
+                        , Effect.Test.andThen 500
+                            (\data ->
+                                let
+                                    ( clientX, clientO ) =
+                                        if SeqDict.get client0.clientId data.frontends |> Maybe.map isX |> Maybe.withDefault False then
+                                            ( client0, client1 )
+
+                                        else
+                                            ( client1, client0 )
+                                in
+                                List.indexedMap
+                                    (\index move ->
+                                        (if modBy 2 index == 0 then
+                                            clientX
+
+                                         else
+                                            clientO
+                                        ).click
+                                            300
+                                            (Frontend.cellId move.boardIndex move.cellIndex)
+                                    )
+                                    moves
+                            )
+                        , client0.checkView 500 (Query.has [ Selector.id "online-result" ])
+                        , client0.click 100 (Dom.id "watch-again")
+                        , Effect.Test.group (showsReplay total (Just (Tuple.second friendGame).boards) client0)
+                        , noResultWindow client0
+                        , client0.click 100 (Dom.id "replay-previous")
+                        , client0.click 100 (Dom.id "replay-previous")
+                        , Effect.Test.group (showsReplay (total - 2) Nothing client0)
+                        , client0.click 100 (Dom.id "replay-next")
+                        , Effect.Test.group (showsReplay (total - 1) Nothing client0)
+                        , client0.click 100 (Dom.id "replay-first")
+                        , Effect.Test.group (showsReplay 0 (Just emptyPlay.boards) client0)
+                        , client0.click 100 (Dom.id "replay-play")
+                        , Effect.Test.group (showsReplay 3 Nothing { client0 | checkView = \_ -> client0.checkView 2200 })
+                        , client0.click 0 (Dom.id "replay-play")
+                        , Effect.Test.group (showsReplay 3 Nothing { client0 | checkView = \_ -> client0.checkView 3000 })
+                        , client0.click 100 (Dom.id "replay-back")
+                        , client0.checkView 100 (Query.has [ Selector.id "online-result" ])
+                        , client0.click 100 (Dom.id "watch-again")
+                        , client0.navigateBack 500
+                        , client0.checkView 100 (Query.has [ Selector.id "online-result" ])
+                        , client0.click 100 (Dom.id "back-to-menu-button")
+                        , client0.click 100 (Dom.id "profile-chip")
+                        , client0.click 100 (Dom.id "my-games")
+                        , client0.click 500 (Dom.id "my-game-0")
+                        , Effect.Test.group (showsReplay total (Just (Tuple.second friendGame).boards) client0)
+                        , client0.update 100 KeyLeft
+                        , Effect.Test.group (showsReplay (total - 1) Nothing client0)
+                        , client0.update 100 KeyRight
+                        , Effect.Test.group (showsReplay total Nothing client0)
+                        , client0.click 100 (Dom.id "replay-back")
+                        , client0.checkView 500 (Query.has [ Selector.id "my-games-list" ])
+                        , Effect.Test.andThen 100
+                            (\data ->
+                                case data.backend.history of
+                                    [ record ] ->
+                                        let
+                                            address =
+                                                case record.id of
+                                                    Id uuid ->
+                                                        "/games/" ++ UUID.toString uuid
+                                        in
+                                        [ Effect.Test.connectFrontend 0
+                                            (Effect.Lamdera.sessionIdFromString "stranger")
+                                            address
+                                            phone
+                                            (\stranger ->
+                                                [ stranger.checkView 1500 (Query.find [ Selector.id "replay-note" ] >> Query.has [ Selector.text (I18n.translations EN).replayMissing ]) ]
+                                            )
+                                        , Effect.Test.connectFrontend 0
+                                            s1
+                                            address
+                                            phone
+                                            (\again -> [ Effect.Test.group (showsReplay total Nothing { again | checkView = \_ -> again.checkView 1500 }) ])
+                                        ]
+
+                                    _ ->
+                                        [ Effect.Test.checkState 0 (\_ -> Err "one game should be kept") ]
+                            )
+                        ]
+                    )
+                ]
+            )
+        ]
 
 
 onlineGame : (FrontendModel -> FrontendOnlineGame -> Bool) -> String -> FrontendModel -> Result String ()
@@ -1399,4 +1564,293 @@ appleTests =
                 |> drop
                 |> (\m -> ( me s0 m |> .name, SeqDict.size m.accounts, SeqDict.values m.accounts |> List.concatMap .sessions |> List.length ))
                 |> Expect.equal ( "Charlon", 2, 1 )
+    ]
+
+
+-- MY GAMES AND REPLAY
+
+
+{-| s0 and s1 played a ranked game to its end. -}
+playedOut : BackendModel
+playedOut =
+    playOut 0 twoInAGame
+
+
+endedGame : BackendModel -> Maybe ServerGame
+endedGame model =
+    SeqDict.values model.finishedGames |> List.head
+
+
+{-| The same game under another id, between these two players. -}
+between : PlayerKey -> PlayerKey -> Int -> ServerGame -> ServerGame
+between xPlayer oPlayer number game =
+    let
+        seat player before =
+            { before | player = player }
+    in
+    { game
+        | id = Id (UUID.forName (String.fromInt number) UUID.dnsNamespace)
+        , x = seat xPlayer game.x
+        , o = seat oPlayer game.o
+    }
+
+
+keepAll : List ServerGame -> List GameRecord
+keepAll games =
+    List.foldl History.keep [] games
+
+
+guest : String -> PlayerKey
+guest name =
+    GuestKey (Effect.Lamdera.sessionIdFromString name)
+
+
+withEnded : (ServerGame -> Expect.Expectation) -> Expect.Expectation
+withEnded check =
+    endedGame playedOut |> Maybe.map check |> Maybe.withDefault (Expect.fail "no ended game")
+
+
+historyTests : List Test
+historyTests =
+    let
+        mine sessionId model =
+            History.gamesOf (Ladder.keyOf sessionId model) model.history
+
+        friendly =
+            challenged |> Ladder.acceptChallenge s1 (codeOf challenged) |> drop |> playOut 0
+    in
+    [ test "a game played to its end is in both lists, each from its player's side, with the points of their profile" <|
+        \_ ->
+            let
+                expected sessionId other =
+                    let
+                        me =
+                            Ladder.myProfile sessionId playedOut
+                    in
+                    [ ( (Ladder.myProfile other playedOut).name
+                      , if me.wins == 1 then
+                            Won
+
+                        else if me.losses == 1 then
+                            Lost
+
+                        else
+                            Draw
+                      , Just (round me.rating.value - 1500)
+                      )
+                    ]
+
+                row game =
+                    ( game.opponent, game.result, game.change )
+            in
+            ( List.map row (mine s0 playedOut), List.map row (mine s1 playedOut) )
+                |> Expect.equal ( expected s0 s1, expected s1 s0 )
+    , test "a friendly game is kept, without points" <|
+        \_ ->
+            List.map .change (mine s0 friendly)
+                |> Expect.equal [ Nothing ]
+    , test "an aborted game is not kept, one lost by forfeit is" <|
+        \_ ->
+            let
+                forfeited =
+                    playOut 70 twoInAGame
+
+                leave model =
+                    case theGame model of
+                        Just game ->
+                            Ladder.abandon s0 game.id model |> drop
+
+                        Nothing ->
+                            model
+            in
+            ( List.length (leave twoInAGame).history, List.map .result (mine s0 (leave forfeited)) )
+                |> Expect.equal ( 0, [ Lost ] )
+    , test "a game between two bots is not kept" <|
+        \_ ->
+            withEnded
+                (\game ->
+                    keepAll [ between (BotKey "bot-1") (BotKey "bot-2") 1 game ]
+                        |> Expect.equal []
+                )
+    , test "a bot and a person look the same in the list and in the replay" <|
+        \_ ->
+            withEnded
+                (\game ->
+                    let
+                        sent opponent =
+                            keepAll [ between (guest "me") opponent 1 game ]
+                                |> (\history ->
+                                        ( History.gamesOf (guest "me") history
+                                        , History.replayOf (guest "me") (between (guest "me") opponent 1 game).id history
+                                        )
+                                   )
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal (sent (guest "someone")) (sent (BotKey "bot-1"))
+                        , \_ -> Expect.equal 1 (List.length (Tuple.first (sent (BotKey "bot-1"))))
+                        ]
+                        ()
+                )
+    , test "a replay has every move, for its two players only; someone else's game and an unknown one get the same answer" <|
+        \_ ->
+            withEnded
+                (\game ->
+                    let
+                        movesFor key gameId =
+                            History.replayOf key gameId playedOut.history |> Maybe.map .moves
+                    in
+                    [ movesFor (GuestKey s0) game.id
+                    , movesFor (GuestKey s1) game.id
+                    , movesFor (guest "stranger") game.id
+                    , movesFor (GuestKey s0) (between (GuestKey s0) (GuestKey s1) 1 game).id
+                    ]
+                        |> Expect.equal [ Just (Tuple.first friendGame), Just (Tuple.first friendGame), Nothing, Nothing ]
+                )
+    , test "a list holds its player's 50 newest games; an older one stays for an opponent who has fewer" <|
+        \_ ->
+            withEnded
+                (\game ->
+                    let
+                        againstFriend =
+                            between (guest "me") (guest "friend") 0 game
+
+                        history =
+                            keepAll (againstFriend :: List.map (\n -> between (guest "me") (BotKey "bot-1") n game) (List.range 1 51))
+
+                        ids =
+                            History.gamesOf (guest "me") history |> List.map .id
+                    in
+                    Expect.equal
+                        ( ( List.length ids, List.head ids == Just (between (guest "me") (guest "me") 51 game).id )
+                        , ( List.length (History.gamesOf (guest "friend") history), History.replayOf (guest "me") againstFriend.id history )
+                        , List.length history
+                        )
+                        ( ( 50, True ), ( 1, Nothing ), 51 )
+                )
+    , test "the server keeps 5000 games at most, the oldest go" <|
+        \_ ->
+            withEnded
+                (\game ->
+                    let
+                        full =
+                            List.range 1 History.totalKept
+                                |> List.concatMap (\n -> keepAll [ between (guest (String.fromInt n)) (BotKey "bot-1") n game ])
+
+                        history =
+                            History.keep (between (guest "me") (BotKey "bot-1") 0 game) full
+                    in
+                    ( List.length history
+                    , List.length (History.gamesOf (guest "me") history)
+                    , History.gamesOf (guest (String.fromInt History.totalKept)) history
+                    )
+                        |> Expect.equal ( 5000, 1, [] )
+                )
+    , test "a guest's games follow them into their account, and the device's next guest has none" <|
+        \_ ->
+            let
+                registered =
+                    Accounts.register s0 "Charlon" "secret1" playedOut |> drop
+
+                loggedOut =
+                    Accounts.logout s0 registered |> drop
+
+                back =
+                    loggedOut |> Accounts.login s0 "Charlon" "secret1" |> drop
+            in
+            List.map (mine s0 >> List.length) [ registered, loggedOut, back ]
+                |> Expect.equal [ 1, 0, 1 ]
+    , test "a guest who signs in to an account they already had brings their games" <|
+        \_ ->
+            Accounts.register s0 "Charlon" "secret1" twoConnected
+                |> drop
+                |> Accounts.logout s0
+                |> drop
+                |> bothJoin
+                |> playOut 0
+                |> Accounts.login s0 "Charlon" "secret1"
+                |> drop
+                |> mine s0
+                |> List.length
+                |> Expect.equal 1
+    , test "the friendly games of the empty account Apple made go to the account that takes its Apple id" <|
+        \_ ->
+            let
+                viaApple =
+                    Accounts.appleChecked s0 AppleIn (Ok "apple-1") friendly |> drop
+
+                merged =
+                    Accounts.register s1 "Charlon" "secret1" { viaApple | history = History.forget (GuestKey s1) viaApple.history }
+                        |> drop
+                        |> Accounts.appleChecked s1 AppleIn (Ok "apple-1")
+                        |> drop
+            in
+            ( SeqDict.size merged.accounts, List.length (mine s1 merged) )
+                |> Expect.equal ( 1, 1 )
+    , test "a deleted account leaves no name in its opponent's list, and the game goes when both are gone" <|
+        \_ ->
+            let
+                accounts =
+                    playedOut
+                        |> Accounts.register s0 "Charlon" "secret1"
+                        |> drop
+                        |> Accounts.register s1 "Joueuse" "secret2"
+                        |> drop
+
+                deleted =
+                    Accounts.delete s0 "secret1" accounts |> drop
+
+                name =
+                    (Ladder.myProfile s0 playedOut).name
+            in
+            Expect.equal
+                ( ( List.map .opponent (mine s1 accounts), List.map .opponent (mine s1 deleted) )
+                , List.any (\record -> List.member name [ record.x.name, record.o.name ]) deleted.history
+                , ( mine s0 deleted, Accounts.delete s1 "secret2" deleted |> drop |> .history )
+                )
+                ( ( [ name ], [ "" ] ), False, ( [], [] ) )
+    , test "the replay opens at the last position and steps to every other one" <|
+        \_ ->
+            withEnded
+                (\game ->
+                    case History.replayOf (GuestKey s0) game.id playedOut.history of
+                        Just sent ->
+                            let
+                                total =
+                                    List.length sent.moves
+
+                                opened =
+                                    History.open sent
+
+                                steps wanted =
+                                    List.foldl History.step opened wanted
+
+                                playing =
+                                    History.playPause opened
+
+                                playedBack =
+                                    List.foldl (\_ replay -> History.tick replay) playing (List.range 1 (total + 5))
+                            in
+                            Expect.all
+                                [ \_ -> Expect.equal ( total - 1, (Tuple.second friendGame).boards ) ( opened.currentMoveIndex, opened.boards )
+                                , \_ -> Expect.equal ( total - 3, List.head (List.drop (total - 3) sent.moves) ) (steps [ PreviousMove, PreviousMove ] |> (\r -> ( r.currentMoveIndex, r.lastMove )))
+                                , \_ -> Expect.equal opened (steps [ PreviousMove, NextMove, NextMove ])
+                                , \_ -> Expect.equal ( -1, emptyPlay.boards ) (steps [ FirstPosition, PreviousMove ] |> (\r -> ( r.currentMoveIndex, r.boards )))
+                                , \_ -> Expect.equal opened (steps [ FirstPosition, LastPosition ])
+                                , \_ -> Expect.equal ( -1, True ) ( playing.currentMoveIndex, playing.playing )
+                                , \_ -> Expect.equal opened playedBack
+                                , \_ -> Expect.equal False (History.step NextMove playing).playing
+                                ]
+                                ()
+
+                        Nothing ->
+                            Expect.fail "the game was not kept"
+                )
+    , test "how long ago, in French and in English" <|
+        \_ ->
+            let
+                after minutes lang =
+                    HistoryView.ago (I18n.translations lang) (Effect.Time.millisToPosix (t0 + minutes * 60000)) (Effect.Time.millisToPosix t0)
+            in
+            [ after -3 FR, after 0 FR, after 59 FR, after 61 FR, after (3 * 24 * 60) FR, after (70 * 24 * 60) EN ]
+                |> Expect.equal [ "à l'instant", "à l'instant", "il y a 59 min", "il y a 1 h", "il y a 3 j", "2 mo ago" ]
     ]

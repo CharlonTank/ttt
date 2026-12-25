@@ -128,6 +128,12 @@ routeToString route =
         LeaderboardRoute ->
             "LeaderboardRoute"
 
+        MyGamesRoute ->
+            "MyGamesRoute"
+
+        ReplayRoute _ ->
+            "ReplayRoute"
+
 
 gameModeToString : GameMode -> String
 gameModeToString mode =

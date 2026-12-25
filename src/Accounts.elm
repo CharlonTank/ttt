@@ -5,7 +5,8 @@ keep your rating with a pseudo and a password (no e-mail).
 
   - register: the guest profile of this device becomes the account, rating and
     games included; the pseudo is exactly the one asked for.
-  - login: this device uses the account; its guest progress is dropped.
+  - login: this device uses the account; its guest progress is dropped (the
+    players it blocked and its list of games go along, `carryGuest`).
   - logout: this device becomes a new guest.
   - delete: the account is erased for good, every device signed in to it
     becomes a new guest, and the pseudo is free again.
@@ -45,6 +46,7 @@ import Effect.Http
 import Effect.Lamdera exposing (SessionId)
 import Effect.Time
 import Env
+import History
 import Json.Decode as D
 import Json.Encode as E
 import Ladder
@@ -240,7 +242,7 @@ register sessionId wantedName password model0 =
                             , signedIn = SeqDict.insert sessionId accountId model2.signedIn
                             , guests = SeqDict.remove sessionId model2.guests
                         }
-                            |> carryBlocks sessionId accountId
+                            |> carryGuest sessionId accountId
                 in
                 ( model3, Command.batch [ sendProfile sessionId model3, reply sessionId OpRegister Nothing ] )
 
@@ -311,7 +313,7 @@ login sessionId name password model =
                                 , signedIn = SeqDict.insert sessionId accountId model1.signedIn
                                 , guests = SeqDict.remove sessionId model1.guests
                             }
-                                |> carryBlocks sessionId accountId
+                                |> carryGuest sessionId accountId
                                 |> clearFailures name
                     in
                     case fromEmptyApple of
@@ -342,6 +344,16 @@ login sessionId name password model =
                         hash "unknown-pseudo" password
                 in
                 ( recordFailure name model, reply sessionId OpLogin (Just WrongCredentials) )
+
+
+{-| What follows a guest into the account they made or signed in to: the
+players they blocked and their games (History). The device's next guest, after
+a logout, finds neither.
+-}
+carryGuest : SessionId -> String -> BackendModel -> BackendModel
+carryGuest sessionId accountId model =
+    { model | history = History.rekey (GuestKey sessionId) (AccountKey accountId) model.history }
+        |> carryBlocks sessionId accountId
 
 
 {-| The players I blocked as a guest stay blocked once I sign in. -}
@@ -426,6 +438,7 @@ erase sessionId accountId account model =
                         , signedIn = SeqDict.filter (\_ id -> id /= accountId) model.signedIn
                         , blocks = SeqDict.remove (AccountKey accountId) model.blocks
                         , reports = List.filter (\r -> r.from /= AccountKey accountId) model.reports
+                        , history = History.forget (AccountKey accountId) model.history
                         , appleIds = SeqDict.filter (\_ id -> id /= accountId) model.appleIds
                     }
                     devices
@@ -553,7 +566,7 @@ appleChecked sessionId op result model0 =
                                             , signedIn = SeqDict.insert sessionId accountId model.signedIn
                                             , guests = SeqDict.remove sessionId model.guests
                                         }
-                                            |> carryBlocks sessionId accountId
+                                            |> carryGuest sessionId accountId
                                 in
                                 ( model1, Command.batch [ sendProfile sessionId model1, reply sessionId OpApple Nothing ] )
 
@@ -597,7 +610,7 @@ appleChecked sessionId op result model0 =
                                             , guests = SeqDict.remove sessionId model1.guests
                                             , appleIds = SeqDict.insert sub accountId model1.appleIds
                                         }
-                                            |> carryBlocks sessionId accountId
+                                            |> carryGuest sessionId accountId
                                 in
                                 ( model2, Command.batch [ sendProfile sessionId model2, reply sessionId OpApple Nothing ] )
 
@@ -676,6 +689,9 @@ takeApple op sessionId sub accountId emptyId empty model =
                         Nothing ->
                             model.blocks
                 , reports = List.map (\r -> { r | from = rekey r.from }) model.reports
+
+                -- It can hold friendly games: they don't count in its profile
+                , history = History.rekey (AccountKey emptyId) (AccountKey accountId) model.history
                 , appleIds = SeqDict.insert sub accountId model.appleIds
             }
                 |> clearFailures empty.profile.name

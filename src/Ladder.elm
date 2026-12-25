@@ -50,6 +50,7 @@ import Effect.Process
 import Effect.Task
 import Effect.Time
 import GameLogic
+import History
 import Id exposing (GameId, Id(..))
 import List.Extra
 import Names
@@ -1021,6 +1022,7 @@ toFrontendGame key game =
     , serverNow = game.startedAt
     , opponentAway = False
     , rated = game.rated
+    , replayable = False
     , ending =
         game.ending
             |> Maybe.map
@@ -1096,6 +1098,7 @@ gameMessage key game model =
         { frontendGame
             | opponentAway = game.ending == Nothing && not (isOnline opponentKey model)
             , serverNow = model.now
+            , replayable = game.ending /= Nothing && History.replayOf key game.id model.history /= Nothing
         }
 
 
@@ -1319,6 +1322,7 @@ finish game winner reason model =
                         { m
                             | games = SeqDict.remove game.id m.games
                             , finishedGames = SeqDict.insert game.id ended m.finishedGames
+                            , history = History.keep ended m.history
                         }
                    )
     in

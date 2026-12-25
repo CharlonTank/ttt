@@ -1,4 +1,4 @@
-module SvgIcons exposing (eye, eyeClosed, o, play, x)
+module SvgIcons exposing (eye, eyeClosed, o, play, replayFirst, replayLast, replayNext, replayPause, replayPlay, replayPrevious, x)
 
 import Html exposing (Html)
 import Svg
@@ -65,6 +65,49 @@ o color =
         , strokeLinecap "round"
         ]
         [ Svg.circle [ cx "50", cy "50", r "35" ] [] ]
+
+
+{-| The replay's buttons, white on their colour: chevrons to step, a full
+triangle to play. SVG and not the ⏮ ▶ characters: phones draw those as emoji.
+-}
+control : List (Svg.Attribute msg) -> String -> Html msg
+control attributes path =
+    Svg.svg ([ viewBox "0 0 24 24", width "22", height "22" ] ++ attributes) [ Svg.path [ d path ] [] ]
+
+
+chevron : String -> Html msg
+chevron =
+    control [ fill "none", stroke "white", strokeWidth "3", strokeLinecap "round", strokeLinejoin "round" ]
+
+
+replayFirst : Html msg
+replayFirst =
+    chevron "M6 5v14M18 5l-7 7 7 7"
+
+
+replayPrevious : Html msg
+replayPrevious =
+    chevron "M15 5l-7 7 7 7"
+
+
+replayPlay : Html msg
+replayPlay =
+    control [ fill "white" ] "M6 3v18l15-9z"
+
+
+replayPause : Html msg
+replayPause =
+    control [ fill "white" ] "M5 4h5v16H5zM14 4h5v16h-5z"
+
+
+replayNext : Html msg
+replayNext =
+    chevron "M9 5l7 7-7 7"
+
+
+replayLast : Html msg
+replayLast =
+    chevron "M18 5v14M6 5l7 7-7 7"
 
 
 play : String -> Html msg

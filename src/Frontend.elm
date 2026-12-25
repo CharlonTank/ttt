@@ -29,10 +29,13 @@ import GameLogic
         , isValidMove
         , makeMove
         )
+import History
+import History.View
 import Html exposing (..)
 import Html.Attributes exposing (..)
 import Html.Events exposing (onClick, onInput)
 import I18n exposing (Language(..), Translation, languageToString, stringToLanguage, tierName, translations)
+import Id exposing (GameId, Id(..))
 import Json.Decode as D
 import Json.Encode as E
 import Lamdera
@@ -58,6 +61,7 @@ import Tutorial.Tutorial exposing (getTutorialBoard, isTutorialMoveValid)
 import Tutorial.Types exposing (TutorialStep(..))
 import Tutorial.View exposing (viewTutorialCell)
 import Types exposing (..)
+import UUID
 import Url
 
 
@@ -123,6 +127,8 @@ init url key =
             , admin = Nothing
             , adminTrustInput = ""
             , adminShots = SeqDict.empty
+            , myGames = Nothing
+            , replay = ReplayLoading
             }
 
         route =
@@ -153,7 +159,7 @@ init url key =
             Effect.Lamdera.sendToBackend RequestLeaderboardToBackend
 
           else
-            Command.none
+            requestGames route
         , Effect.Task.perform GotTime Effect.Time.now
         ]
     )
@@ -172,7 +178,15 @@ routeFromUrl url =
             LeaderboardRoute
 
         _ ->
-            HomeRoute
+            case String.split "/" url.path of
+                [ "", "games" ] ->
+                    MyGamesRoute
+
+                [ "", "games", gameId ] ->
+                    UUID.fromString gameId |> Result.map (Id >> ReplayRoute) |> Result.withDefault MyGamesRoute
+
+                _ ->
+                    HomeRoute
 
 
 {-| A friend's challenge link: /d/CODE -}
@@ -226,8 +240,21 @@ update msg ({ localStorage } as model) =
                     -- A game lives at "/" too: the URL only changes for the pages around it
                     ( model, Command.none )
 
+                ( HomeRoute, ReplayRoute gameId ) ->
+                    ( { model
+                        | route =
+                            if isGameJustEnded gameId model then
+                                -- Back from its replay: its result window again
+                                GameRoute OnlineGameMode
+
+                            else
+                                HomeRoute
+                      }
+                    , Command.none
+                    )
+
                 _ ->
-                    ( { model | route = newRoute }
+                    ( { model | route = newRoute, replay = ReplayLoading }
                     , if newRoute == AdminRoute then
                         Effect.Lamdera.sendToBackend AdminViewToBackend
 
@@ -235,7 +262,7 @@ update msg ({ localStorage } as model) =
                         Effect.Lamdera.sendToBackend RequestLeaderboardToBackend
 
                       else
-                        Command.none
+                        requestGames newRoute
                     )
 
         CellClicked move ->
@@ -724,10 +751,58 @@ update msg ({ localStorage } as model) =
             ( { model | isLoading = False }, Command.none )
 
         KeyLeft ->
-            update UndoMove model
+            case model.route of
+                ReplayRoute _ ->
+                    update (ReplayGoTo PreviousMove) model
+
+                _ ->
+                    update UndoMove model
 
         KeyRight ->
-            update RedoMove model
+            case model.route of
+                ReplayRoute _ ->
+                    update (ReplayGoTo NextMove) model
+
+                _ ->
+                    update RedoMove model
+
+        NavigateToMyGames ->
+            -- UrlChanged asks the server for them
+            ( { model | route = MyGamesRoute, myGames = Nothing }
+            , Command.batch [ Nav.pushUrl model.key "/games", Audio.playSound ButtonClickSound ]
+            )
+
+        OpenReplay ((Id uuid) as gameId) ->
+            ( { model | route = ReplayRoute gameId, replay = ReplayLoading }
+            , Command.batch [ Nav.pushUrl model.key ("/games/" ++ UUID.toString uuid), Audio.playSound ButtonClickSound ]
+            )
+
+        LeaveReplay ->
+            let
+                ( route, url ) =
+                    case model.route of
+                        ReplayRoute gameId ->
+                            if isGameJustEnded gameId model then
+                                ( GameRoute OnlineGameMode, "/" )
+
+                            else
+                                ( MyGamesRoute, "/games" )
+
+                        _ ->
+                            ( MyGamesRoute, "/games" )
+            in
+            ( { model | route = route }
+            , Command.batch [ Nav.pushUrl model.key url, Audio.playSound ButtonClickSound ]
+            )
+
+        ReplayGoTo step ->
+            ( updateReplay (History.step step) model, Command.none )
+
+        ReplayPlayPause ->
+            ( updateReplay History.playPause model, Command.none )
+
+        ReplayTick _ ->
+            ( updateReplay History.tick model, Command.none )
 
         NavigateToAccount ->
             ( { model | route = AccountRoute, accountForm = emptyAccountForm }
@@ -997,6 +1072,41 @@ update msg ({ localStorage } as model) =
             updateAccountForm (\form -> { form | renaming = Nothing, error = Nothing }) model
 
 
+{-| The pages of "My games" ask the server for what they show, each time they open. -}
+requestGames : Route -> Command FrontendOnly ToBackend FrontendMsg
+requestGames route =
+    case route of
+        MyGamesRoute ->
+            Effect.Lamdera.sendToBackend RequestMyGamesToBackend
+
+        ReplayRoute gameId ->
+            Effect.Lamdera.sendToBackend (RequestReplayToBackend gameId)
+
+        _ ->
+            Command.none
+
+
+updateReplay : (Replay -> Replay) -> FrontendModel -> FrontendModel
+updateReplay change model =
+    case model.replay of
+        ReplayOpen replay ->
+            { model | replay = ReplayOpen (change replay) }
+
+        _ ->
+            model
+
+
+{-| The replay was opened from the result window, still there behind it. -}
+isGameJustEnded : Id GameId -> FrontendModel -> Bool
+isGameJustEnded gameId model =
+    case model.frontendGame of
+        Just (OnlineGame game) ->
+            game.id == gameId && game.ending /= Nothing
+
+        _ ->
+            False
+
+
 emptyAccountForm : AccountForm
 emptyAccountForm =
     { mode = CreateAccountMode
@@ -1254,6 +1364,26 @@ updateFromBackend msg model =
         LeaderboardToFrontend board ->
             ( { model | leaderboard = Just board }, Command.none )
 
+        MyGamesToFrontend games ->
+            ( { model | myGames = Just games }, Command.none )
+
+        ReplayToFrontend gameId maybeGame ->
+            if model.route == ReplayRoute gameId then
+                ( { model
+                    | replay =
+                        case maybeGame of
+                            Just game ->
+                                ReplayOpen (History.open game)
+
+                            Nothing ->
+                                ReplayMissing
+                  }
+                , Command.none
+                )
+
+            else
+                ( model, Command.none )
+
 
 isValidMove : FrontendGameState a -> Move -> Bool
 isValidMove frontendGame move =
@@ -1480,13 +1610,26 @@ view model =
                     ( LeaderboardRoute, _, _ ) ->
                         viewLeaderboard userConfig model
 
+                    ( MyGamesRoute, _, _ ) ->
+                        History.View.myGames userConfig model
+
+                    ( ReplayRoute _, _, _ ) ->
+                        History.View.replay userConfig
+                            (\replay -> viewBigBoard userConfig (History.frozen replay) False)
+                            model.replay
+
                     _ ->
                         text "SHOULD NOT HAPPEN"
                  ]
                     ++ Debugger.view userConfig model
                     ++ [ case model.frontendGame of
                             Just (OnlineGame onlineGame) ->
-                                onlineGame.ending |> Maybe.map (viewOnlineResultModal userConfig model onlineGame.opponent onlineGame.rated) |> Maybe.withDefault (text "")
+                                if model.route == GameRoute OnlineGameMode then
+                                    onlineGame.ending |> Maybe.map (viewOnlineResultModal userConfig model onlineGame) |> Maybe.withDefault (text "")
+
+                                else
+                                    -- Its replay is open: the window waits behind it
+                                    text ""
 
                             Just (OfflineGame offlineGame) ->
                                 case offlineGame.opponent of
@@ -2856,6 +2999,16 @@ subscriptions model =
         [ LocalStorage.receiveLocalStorage ReceivedLocalStorage
         , Effect.Time.every (Duration.seconds 1) Tick
         , Native.subscription NativeEventReceived
+        , case ( model.route, model.replay ) of
+            ( ReplayRoute _, ReplayOpen replay ) ->
+                if replay.playing then
+                    Effect.Time.every (Duration.milliseconds 700) ReplayTick
+
+                else
+                    Subscription.none
+
+            _ ->
+                Subscription.none
         , if model.tutorialState == Nothing then
             Effect.Browser.Events.onKeyDown
                 (D.map
@@ -3137,8 +3290,8 @@ tierEmoji tier =
             "👑"
 
 
-viewOnlineResultModal : UserConfig -> FrontendModel -> SeatView -> Bool -> GameEnding -> Html FrontendMsg
-viewOnlineResultModal ({ t, c } as userConfig) model opponent rated ending =
+viewOnlineResultModal : UserConfig -> FrontendModel -> FrontendOnlineGame -> GameEnding -> Html FrontendMsg
+viewOnlineResultModal ({ t, c } as userConfig) model { id, opponent, rated, replayable } ending =
     let
         delta =
             round ending.ratingAfter.value - round ending.ratingBefore.value
@@ -3279,6 +3432,17 @@ viewOnlineResultModal ({ t, c } as userConfig) model opponent rated ending =
                                ]
                         )
                         [ text t.challengeAgain ]
+                , if replayable then
+                    button
+                        (Button.secondary userConfig
+                            ++ [ onClick (OpenReplay id)
+                               , Dom.idToAttribute (Dom.id "watch-again")
+                               ]
+                        )
+                        [ text t.watchAgain ]
+
+                  else
+                    text ""
                 , button
                     (Button.secondary userConfig
                         ++ [ onClick ReturnToMenu
@@ -3463,6 +3627,7 @@ viewAccount ({ t, c } as userConfig) model =
 
                     Nothing ->
                         button (Button.secondary userConfig ++ [ onClick StartRename, Dom.idToAttribute (Dom.id "rename-button") ]) [ text t.changePseudo ]
+                , button (Button.secondary userConfig ++ [ onClick NavigateToMyGames, Dom.idToAttribute (Dom.id "my-games") ]) [ text t.myGames ]
                 , if me.signedIn then
                     if form.confirmDelete then
                         div [ style "display" "flex", style "flex-direction" "column", style "gap" "10px" ]
@@ -4036,6 +4201,12 @@ feedbackContext model =
 
                 LeaderboardRoute ->
                     "classement"
+
+                MyGamesRoute ->
+                    "mes parties"
+
+                ReplayRoute _ ->
+                    "revoir une partie"
 
         installed =
             case model.native of

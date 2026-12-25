@@ -59,6 +59,8 @@ type Route
     | TutorialRoute
     | AccountRoute
     | LeaderboardRoute
+    | MyGamesRoute
+    | ReplayRoute (Id GameId)
 
 
 type GameResult
@@ -157,6 +159,8 @@ type alias FrontendModel =
     , admin : Maybe AdminView
     , adminTrustInput : String
     , adminShots : SeqDict Int String
+    , myGames : Maybe (List GameSummary)
+    , replay : ReplayPage
     }
 
 
@@ -401,6 +405,93 @@ type alias ServerGame =
     }
 
 
+{-| An online game that ended, kept for its players' "My games" and its replay
+(module History). `moves`: two digits a move, the small board then the cell.
+-}
+type alias GameRecord =
+    { id : Id GameId
+    , endedAt : Effect.Time.Posix
+    , x : RecordSeat
+    , o : RecordSeat
+    , rated : Bool
+    , winner : Maybe PlayerSide
+    , reason : EndReason
+    , moves : String
+    }
+
+
+{-| `name` and `rating` are those of the game's start, `change` the points won
+or lost. `listed`: the game is in this player's list. `name` is "" once the
+player deleted their account.
+-}
+type alias RecordSeat =
+    { player : PlayerKey
+    , name : String
+    , rating : Rating
+    , change : Int
+    , listed : Bool
+    }
+
+
+{-| A row of "My games", as its player sees it. `opponent` is "" for a deleted
+account, `change` Nothing for a friendly game.
+-}
+type alias GameSummary =
+    { id : Id GameId
+    , opponent : String
+    , result : GameResult
+    , change : Maybe Int
+    , endedAt : Effect.Time.Posix
+    }
+
+
+{-| A kept game sent to one of its players, to be watched again. The seats
+carry no reference (`ref` is "").
+-}
+type alias ReplayGame =
+    { id : Id GameId
+    , me : SeatView
+    , opponent : SeatView
+    , selfSide : PlayerSide
+    , result : GameResult
+    , reason : EndReason
+    , change : Maybe Int
+    , moves : List Move
+    }
+
+
+type ReplayPage
+    = ReplayLoading
+      -- Not kept, or not one of my games: the server doesn't say which
+    | ReplayMissing
+    | ReplayOpen Replay
+
+
+{-| The replay on the screen: the board after move `currentMoveIndex` (-1: the
+empty board), in the fields the board's view needs (FrontendGameState).
+-}
+type alias Replay =
+    { game : ReplayGame
+    , playing : Bool
+    , boards : List SmallBoard
+    , currentPlayer : PlayerSide
+    , selfSide : PlayerSide
+    , winner : Maybe PlayerSide
+    , gameResult : Maybe GameResult
+    , activeBoard : Maybe Int
+    , lastMove : Maybe Move
+    , moveHistory : List Move
+    , currentMoveIndex : Int
+    }
+
+
+type ReplayStep
+    = FirstPosition
+    | PreviousMove
+    | NextMove
+    | LastPosition
+
+
 {-| A friend challenge: a link /d/CODE that starts an unrated game with
 whoever opens it. When the challenger has left the app, the friend waits
 (accepter) and the challenger gets a notification.
@@ -532,6 +623,9 @@ type alias FrontendOnlineGame =
     , opponentAway : Bool
     , ending : Maybe GameEnding
     , rated : Bool
+
+    -- The game is over and the server kept it: "Watch the game again"
+    , replayable : Bool
     }
 
 
@@ -619,6 +713,9 @@ type alias BackendModel =
     , trusted : List String
     , admins : List String
     , appleIds : SeqDict String String
+
+    -- Newest first (History)
+    , history : List GameRecord
     }
 
 
@@ -668,6 +765,12 @@ type FrontendMsg
     | LeaveMatchmaking
     | NavigateToAccount
     | NavigateToLeaderboard
+    | NavigateToMyGames
+    | OpenReplay (Id GameId)
+    | LeaveReplay
+    | ReplayGoTo ReplayStep
+    | ReplayPlayPause
+    | ReplayTick Effect.Time.Posix
     | LoadingComplete
     | KeyLeft
     | KeyRight
@@ -741,6 +844,8 @@ type ToBackend
     | SetPasswordToBackend String
     | RenameToBackend String
     | RequestLeaderboardToBackend
+    | RequestMyGamesToBackend
+    | RequestReplayToBackend (Id GameId)
     | RegisterPushToBackend String Language
     | CreateChallengeToBackend
     | CancelChallengeToBackend
@@ -772,6 +877,8 @@ type ToFrontend
     | GameToFrontend FrontendOnlineGame
     | AccountResultToFrontend AccountOp (Maybe AccountError)
     | LeaderboardToFrontend Leaderboard
+    | MyGamesToFrontend (List GameSummary)
+    | ReplayToFrontend (Id GameId) (Maybe ReplayGame)
     | ChallengeToFrontend ChallengeView
     | FeedbackSentToFrontend
     | AdminViewToFrontend AdminView

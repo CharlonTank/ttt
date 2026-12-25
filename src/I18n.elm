@@ -142,6 +142,28 @@ type alias Translation =
     , unblockPlayer : String
     , blockExplain : String
     , blockedPlayers : String
+    , myGames : String
+    , noGamesYet : String
+    , gameWon : String
+    , gameLost : String
+    , gameDrawn : String
+    , friendlyShort : String
+    , deletedPlayer : String
+    , justNow : String
+    , minutesAgo : Int -> String
+    , hoursAgo : Int -> String
+    , daysAgo : Int -> String
+    , monthsAgo : Int -> String
+    , watchAgain : String
+    , youResigned : String
+    , moveCount : Int -> Int -> String
+    , replayMissing : String
+    , replayFirst : String
+    , replayPrevious : String
+    , replayPlay : String
+    , replayPause : String
+    , replayNext : String
+    , replayLast : String
     , privacyLink : String
     , supportLink : String
     , feedbackLink : String
@@ -302,6 +324,28 @@ translations lang =
             , unblockPlayer = "Débloquer"
             , blockExplain = "Bloqué : tu ne tomberas plus contre ce joueur en ligne."
             , blockedPlayers = "Joueurs bloqués"
+            , myGames = "Mes parties"
+            , noGamesYet = "Aucune partie pour l'instant. Joue en ligne, et tu pourras revoir tes parties ici."
+            , gameWon = "Gagné"
+            , gameLost = "Perdu"
+            , gameDrawn = "Nul"
+            , friendlyShort = "amicale"
+            , deletedPlayer = "Joueur supprimé"
+            , justNow = "à l'instant"
+            , minutesAgo = \n -> "il y a " ++ String.fromInt n ++ " min"
+            , hoursAgo = \n -> "il y a " ++ String.fromInt n ++ " h"
+            , daysAgo = \n -> "il y a " ++ String.fromInt n ++ " j"
+            , monthsAgo = \n -> "il y a " ++ String.fromInt n ++ " mois"
+            , watchAgain = "Revoir la partie"
+            , youResigned = "Tu as abandonné"
+            , moveCount = \move total -> "Coup " ++ String.fromInt move ++ " / " ++ String.fromInt total
+            , replayMissing = "Cette partie n'est plus disponible."
+            , replayFirst = "Aller au début"
+            , replayPrevious = "Coup précédent"
+            , replayPlay = "Lecture"
+            , replayPause = "Pause"
+            , replayNext = "Coup suivant"
+            , replayLast = "Aller à la fin"
             , privacyLink = "Confidentialité"
             , supportLink = "Aide et contact"
             , feedbackLink = "Signaler un problème"
@@ -458,6 +502,28 @@ translations lang =
             , unblockPlayer = "Unblock"
             , blockExplain = "Blocked: you won't be matched with this player online again."
             , blockedPlayers = "Blocked players"
+            , myGames = "My games"
+            , noGamesYet = "No games yet. Play online, and you can watch your games again here."
+            , gameWon = "Won"
+            , gameLost = "Lost"
+            , gameDrawn = "Draw"
+            , friendlyShort = "friendly"
+            , deletedPlayer = "Deleted player"
+            , justNow = "just now"
+            , minutesAgo = \n -> String.fromInt n ++ " min ago"
+            , hoursAgo = \n -> String.fromInt n ++ " h ago"
+            , daysAgo = \n -> String.fromInt n ++ " d ago"
+            , monthsAgo = \n -> String.fromInt n ++ " mo ago"
+            , watchAgain = "Watch the game again"
+            , youResigned = "You resigned"
+            , moveCount = \move total -> "Move " ++ String.fromInt move ++ " / " ++ String.fromInt total
+            , replayMissing = "This game is no longer available."
+            , replayFirst = "Go to the start"
+            , replayPrevious = "Previous move"
+            , replayPlay = "Play"
+            , replayPause = "Pause"
+            , replayNext = "Next move"
+            , replayLast = "Go to the end"
             , privacyLink = "Privacy"
             , supportLink = "Help & contact"
             , feedbackLink = "Report a problem"
