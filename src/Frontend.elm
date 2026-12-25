@@ -37,6 +37,7 @@ import I18n exposing (Language(..), Translation, languageToString, stringToLangu
 import Json.Decode as D
 import Json.Encode as E
 import Lamdera
+import Levels
 import Native
 import Lamdera.Json as Json
 import List.Extra as List
@@ -1954,8 +1955,8 @@ viewGame ({ t, c } as userConfig) model frontendGame mode =
             [ style "padding" "10px"
             , style "flex-shrink" "0"
             ]
-            [ case ( mode, frontendGame ) of
-                ( WithBot _, OfflineGame offlineGame ) ->
+            [ case ( mode, frontendGame, endedGame model == Nothing ) of
+                ( WithBot _, OfflineGame offlineGame, True ) ->
                     let
                         canIPlay =
                             offlineGame.winner == Nothing && not isBotPlaying && offlineGame.currentPlayer == offlineGame.selfSide
@@ -2050,7 +2051,7 @@ viewGame ({ t, c } as userConfig) model frontendGame mode =
                                 [ text t.abandon ]
                         ]
 
-                ( OnlineGameMode, OnlineGame onlineGame ) ->
+                ( OnlineGameMode, OnlineGame onlineGame, True ) ->
                     if model.showAbandonConfirm then
                         div
                             [ style "display" "flex"
@@ -2121,7 +2122,16 @@ viewGame ({ t, c } as userConfig) model frontendGame mode =
                             , style "margin-bottom" "10px"
                             , style "width" "100%"
                             , onClick ReturnToMenu
-                            , Dom.idToAttribute (Dom.id "back-to-menu-button")
+                            , Dom.idToAttribute
+                                (Dom.id
+                                    -- once the game is over, its window has the button of that name
+                                    (if endedGame model == Nothing then
+                                        "back-to-menu-button"
+
+                                     else
+                                        "leave-ended-game"
+                                    )
+                                )
                             ]
                             [ text t.backToMenu ]
 
@@ -3359,6 +3369,18 @@ viewOnlineResultModal ({ t, c } as userConfig) model opponent rated ending =
 
               else
                 text ""
+            , if ending.xpGained == 0 then
+                text ""
+
+              else
+                div [ style "margin" "0 0 18px", Dom.idToAttribute (Dom.id "xp-gained") ]
+                    [ if Levels.levelOf ending.xpTotal > Levels.levelOf (ending.xpTotal - ending.xpGained) then
+                        div [ style "margin-bottom" "8px", style "font-size" "0.8em", style "color" c.success, Dom.idToAttribute (Dom.id "level-up") ] [ text ("⬆️ " ++ t.levelUp) ]
+
+                      else
+                        text ""
+                    , viewLevel userConfig ending.xpTotal (Just ending.xpGained)
+                    ]
             , div [ style "display" "flex", style "flex-direction" "column", style "gap" "10px" ]
                 [ if rated then
                     button
@@ -3838,8 +3860,38 @@ viewModeTab { c } selected label msg htmlId =
         [ text label ]
 
 
+{-| My level and the way to the next one; after a game, what it just gave.
+-}
+viewLevel : UserConfig -> Int -> Maybe Int -> Html FrontendMsg
+viewLevel { t, c } xp gained =
+    let
+        { level, done, needed } =
+            Levels.progress xp
+    in
+    div [ style "width" "100%", style "max-width" "260px", style "margin" "0 auto", style "font-size" "0.65rem" ]
+        [ div [ style "display" "flex", style "justify-content" "space-between", style "margin-bottom" "6px" ]
+            [ span [] [ text (t.level ++ " " ++ String.fromInt level) ]
+            , case gained of
+                Just amount ->
+                    span [ style "color" c.success ] [ text ("+" ++ String.fromInt amount ++ " XP") ]
+
+                Nothing ->
+                    span [ style "opacity" "0.7" ] [ text (String.fromInt done ++ "/" ++ String.fromInt needed ++ " XP") ]
+            ]
+        , div [ style "height" "8px", style "border-radius" "4px", style "overflow" "hidden", style "background" "rgba(128, 128, 128, 0.3)" ]
+            [ div
+                [ style "height" "100%"
+                , style "border-radius" "4px"
+                , style "background" c.success
+                , style "width" (String.fromFloat (100 * toFloat done / toFloat needed) ++ "%")
+                ]
+                []
+            ]
+        ]
+
+
 viewProfileSummary : UserConfig -> MyProfile -> Html FrontendMsg
-viewProfileSummary { t, c } me =
+viewProfileSummary ({ t, c } as userConfig) me =
     let
         tier =
             Rating.tierFor me.rating
@@ -3861,7 +3913,12 @@ viewProfileSummary { t, c } me =
             [ text
                 (String.fromInt me.games
                     ++ " "
-                    ++ t.gamesPlayed
+                    ++ (if me.games == 1 then
+                            t.gamePlayed
+
+                        else
+                            t.gamesPlayed
+                       )
                     ++ " · "
                     ++ String.fromInt me.wins
                     ++ " "
@@ -3876,6 +3933,7 @@ viewProfileSummary { t, c } me =
                     ++ t.lossesShort
                 )
             ]
+        , div [ style "margin" "6px 0", Dom.idToAttribute (Dom.id "my-level") ] [ viewLevel userConfig me.xp Nothing ]
         , case me.rank of
             Just rank ->
                 div [ style "font-size" "0.85em" ] [ text ("#" ++ String.fromInt rank ++ " " ++ t.inLeaderboard) ]

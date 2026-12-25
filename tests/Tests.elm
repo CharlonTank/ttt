@@ -20,6 +20,7 @@ import I18n exposing (Language(..))
 import Id
 import UUID
 import Ladder
+import Levels
 import Names
 import Push
 import Rating
@@ -45,6 +46,7 @@ suite =
         , describe "Sign in with Apple" appleTests
         , describe "App updates" updateTests
         , describe "Game Center" achievementTests
+        , describe "Experience and levels" levelTests
         , describe "End to end" (List.map Effect.Test.toTest endToEndTests)
         ]
 
@@ -669,7 +671,7 @@ pushTests =
         \_ ->
             let
                 settled =
-                    { name = "a", rating = { value = 1500, deviation = 60, volatility = 0.06 }, games = 30, wins = 15, draws = 0, losses = 15, lastSeen = Effect.Time.millisToPosix 0 }
+                    { name = "a", rating = { value = 1500, deviation = 60, volatility = 0.06 }, games = 30, wins = 15, draws = 0, losses = 15, lastSeen = Effect.Time.millisToPosix 0, xp = 0, xpDay = 0 }
 
                 newcomer =
                     { settled | rating = Rating.initial, games = 2 }
@@ -789,6 +791,8 @@ accountTests =
                         , draws = 0
                         , losses = 0
                         , lastSeen = Effect.Time.millisToPosix 0
+                        , xp = 0
+                        , xpDay = 0
                         }
                     , password = LegacySha256 (Crypto.Hash.sha256 "oldpass")
                     , legacyEmail = Just "old@example.com"
@@ -1260,7 +1264,7 @@ endedOnline result reason winners =
         , turnDeadline = Time.millisToPosix 0
         , serverNow = Time.millisToPosix 0
         , opponentAway = False
-        , ending = Just { result = result, reason = reason, ratingBefore = Rating.initial, ratingAfter = Rating.initial }
+        , ending = Just { result = result, reason = reason, ratingBefore = Rating.initial, ratingAfter = Rating.initial, xpGained = 0, xpTotal = 0 }
         , rated = True
         }
 
@@ -1278,6 +1282,7 @@ achievementTests =
             , wins = wins
             , draws = 0
             , losses = 0
+            , xp = 0
             , signedIn = True
             , rank = Nothing
             , blocked = []
@@ -1329,6 +1334,85 @@ achievementTests =
                 |> List.concatMap ids
                 |> List.filter (\id -> not (List.member id Achievements.all))
                 |> Expect.equal []
+    ]
+
+
+levelTests : List Test
+levelTests =
+    let
+        xpOf sessionId model =
+            (Ladder.myProfile sessionId model).xp
+
+        played =
+            playOut 0 twoInAGame
+
+        fourMovesIn =
+            playOut 78 twoInAGame
+    in
+    [ test "level 2 at 100, level 3 at 220" <|
+        \_ ->
+            List.map Levels.levelOf [ 0, 99, 100, 219, 220 ]
+                |> Expect.equal [ 1, 1, 2, 2, 3 ]
+    , test "how far into the level" <|
+        \_ -> Levels.progress 130 |> Expect.equal { level = 2, done = 30, needed = 120 }
+    , test "a lost game still gives some, a won one more" <|
+        \_ ->
+            ( Levels.gain { result = Lost, smallBoards = 2, firstToday = False }
+            , Levels.gain { result = Won, smallBoards = 3, firstToday = True }
+            )
+                |> Expect.equal ( 26, 74 )
+    , test "both players of a game played to its end gain, and see it in the ending" <|
+        \_ ->
+            case SeqDict.values played.finishedGames of
+                [ game ] ->
+                    let
+                        shown sessionId =
+                            (Ladder.toFrontendGame (Ladder.keyOf sessionId played) game).ending
+                                |> Maybe.map (\ending -> ( ending.xpGained >= 45, ending.xpTotal ))
+                    in
+                    ( shown s0, shown s1 )
+                        |> Expect.equal ( Just ( True, xpOf s0 played ), Just ( True, xpOf s1 played ) )
+
+                _ ->
+                    Expect.fail "one finished game expected"
+    , test "whoever leaves gains nothing, the other does" <|
+        \_ ->
+            case theGame fourMovesIn of
+                Just game ->
+                    let
+                        after =
+                            Ladder.abandon s0 game.id fourMovesIn |> drop
+                    in
+                    ( xpOf s0 after, xpOf s1 after >= 65 ) |> Expect.equal ( 0, True )
+
+                Nothing ->
+                    Expect.fail "a game expected"
+    , test "a friend's game gives some too, and the first-game bonus comes once a day" <|
+        \_ ->
+            let
+                again =
+                    played
+                        |> Ladder.createChallenge s0
+                        |> drop
+                        |> (\model -> Ladder.acceptChallenge s1 (codeOf model) model |> drop)
+                        |> playOut 0
+
+                -- Both players' gains, but for the small boards they won: 20 each, 20 between them for the result
+                gains =
+                    SeqDict.values again.finishedGames
+                        |> List.filterMap
+                            (\game ->
+                                Maybe.map
+                                    (\ending ->
+                                        ending.xXp.gained
+                                            + ending.oXp.gained
+                                            - 3
+                                            * List.length (List.filter (\board -> board.winner /= Nothing) game.play.boards)
+                                    )
+                                    game.ending
+                            )
+            in
+            List.sort gains |> Expect.equal [ 60, 110 ]
     ]
 
 

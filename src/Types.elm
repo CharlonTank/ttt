@@ -380,12 +380,20 @@ type EndReason
     | ByAbort
 
 
+type alias XpGain =
+    { gained : Int, total : Int }
+
+
 type alias BackendEnding =
     { winner : Maybe PlayerSide
     , reason : EndReason
     , xAfter : Rating
     , oAfter : Rating
     , at : Effect.Time.Posix
+
+    -- What the game gave each player, and what they have since
+    , xXp : XpGain
+    , oXp : XpGain
     }
 
 
@@ -435,6 +443,10 @@ type alias PlayerProfile =
     , draws : Int
     , losses : Int
     , lastSeen : Effect.Time.Posix
+
+    -- Experience (Levels), and the day (Levels.day) it last grew
+    , xp : Int
+    , xpDay : Int
     }
 
 
@@ -548,6 +560,8 @@ type alias GameEnding =
     , reason : EndReason
     , ratingBefore : Rating
     , ratingAfter : Rating
+    , xpGained : Int
+    , xpTotal : Int
     }
 
 
@@ -579,6 +593,7 @@ type alias MyProfile =
     , admin : Bool
     , apple : Bool
     , hasPassword : Bool
+    , xp : Int
     }
 
 

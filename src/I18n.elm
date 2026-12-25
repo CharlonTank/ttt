@@ -128,9 +128,12 @@ type alias Translation =
     , at : String
     , provisionalNote : String
     , gamesPlayed : String
+    , gamePlayed : String
     , winsShort : String
     , drawsShort : String
     , lossesShort : String
+    , level : String
+    , levelUp : String
     , inLeaderboard : String
     , leaderboardHowTo : String
     , reportPlayer : String
@@ -289,9 +292,12 @@ translations lang =
             , at = "à"
             , provisionalNote = "Le « ? » part après une dizaine de parties"
             , gamesPlayed = "parties"
+            , gamePlayed = "partie"
             , winsShort = "V"
             , drawsShort = "N"
             , lossesShort = "D"
+            , level = "Niveau"
+            , levelUp = "Niveau gagné !"
             , inLeaderboard = "au classement"
             , leaderboardHowTo = "Joue 5 parties en ligne pour entrer au classement"
             , reportPlayer = "Signaler"
@@ -446,9 +452,12 @@ translations lang =
             , at = "at"
             , provisionalNote = "The “?” goes away after about ten games"
             , gamesPlayed = "games"
+            , gamePlayed = "game"
             , winsShort = "W"
             , drawsShort = "D"
             , lossesShort = "L"
+            , level = "Level"
+            , levelUp = "Level up!"
             , inLeaderboard = "on the leaderboard"
             , leaderboardHowTo = "Play 5 online games to enter the leaderboard"
             , reportPlayer = "Report"
