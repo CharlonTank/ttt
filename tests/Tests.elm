@@ -1456,6 +1456,7 @@ endedOnline result reason winners =
         , opponentAway = False
         , ending = Just { result = result, reason = reason, ratingBefore = Rating.initial, ratingAfter = Rating.initial, xpGained = 0, xpTotal = 0 }
         , rated = True
+        , replayable = False
         }
 
 
