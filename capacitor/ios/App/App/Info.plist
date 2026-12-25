@@ -64,5 +64,11 @@
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
+	<!-- The site's service worker (public/sw.js: the game without internet) only runs in a web view bound to these -->
+	<key>WKAppBoundDomains</key>
+	<array>
+		<string>morpion.lamdera.app</string>
+		<string>localhost</string>
+	</array>
 </dict>
 </plist>
