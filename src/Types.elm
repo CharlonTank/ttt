@@ -164,7 +164,7 @@ type alias FrontendModel =
     , replay : ReplayPage
     , friends : Maybe FriendsList
     , friendSearch : String
-    , playersFound : List FriendRow
+    , playersFound : Maybe (List FriendRow) -- Nothing: the server has not answered yet
     }
 
 

@@ -1,4 +1,4 @@
-module Friends.View exposing (dot, friends, onlineCount, presenceOf)
+module Friends.View exposing (dot, friends, onlineCount, presenceOf, stillMatching)
 
 {-| The friends page: a search, the players I follow, those who follow me. The rules are in Friends.
 -}
@@ -25,12 +25,24 @@ onlineCount model =
         |> Maybe.withDefault 0
 
 
+{-| The rows found so far that fit the new text; none left: wait for the server rather than say there is nobody.
+-}
+stillMatching : String -> List FriendRow -> Maybe (List FriendRow)
+stillMatching search rows =
+    case List.filter (\row -> String.contains (String.toLower (String.trim search)) (String.toLower row.name)) rows of
+        [] ->
+            Nothing
+
+        some ->
+            Just some
+
+
 {-| What I know of a player: from my lists or the last search.
 -}
 presenceOf : String -> FrontendModel -> Maybe FriendRow
 presenceOf ref model =
     (Maybe.map (\list -> list.following ++ list.followers) model.friends |> Maybe.withDefault [])
-        ++ model.playersFound
+        ++ Maybe.withDefault [] model.playersFound
         |> List.Extra.find (\row -> row.ref == ref)
 
 
@@ -126,11 +138,15 @@ friends ({ t, c } as userConfig) model =
             []
         , div [ style "overflow-y" "auto", style "min-height" "0", style "flex" "1", style "display" "flex", style "flex-direction" "column", style "gap" "8px" ]
             (if searching then
-                if List.isEmpty model.playersFound then
-                    [ div [ style "font-size" "0.7em", style "opacity" "0.8", style "padding" "10px", Dom.idToAttribute (Dom.id "nobody-found") ] [ text t.nobodyFound ] ]
+                case model.playersFound of
+                    Nothing ->
+                        [ T.text c "…" ]
 
-                else
-                    section t.playersFound "players-found" model.playersFound
+                    Just [] ->
+                        [ div [ style "font-size" "0.7em", style "opacity" "0.8", style "padding" "10px", Dom.idToAttribute (Dom.id "nobody-found") ] [ text t.nobodyFound ] ]
+
+                    Just rows ->
+                        section t.playersFound "players-found" rows
 
              else
                 case model.friends of
