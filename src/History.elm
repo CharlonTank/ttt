@@ -1,5 +1,6 @@
 module History exposing
-    ( emptyPlay
+    ( against
+    , emptyPlay
     , forget
     , frozen
     , gamesOf
@@ -252,6 +253,35 @@ gamesOf key history =
                         }
                     )
         )
+        history
+
+
+{-| The player's kept games against this opponent, from their side.
+-}
+against : PlayerKey -> PlayerKey -> List GameRecord -> Against
+against key other history =
+    List.foldl
+        (\record count ->
+            case seenBy key record of
+                Just { side, opponent } ->
+                    if opponent.player /= other then
+                        count
+
+                    else
+                        case resultFor side record of
+                            Won ->
+                                { count | wins = count.wins + 1 }
+
+                            Draw ->
+                                { count | draws = count.draws + 1 }
+
+                            Lost ->
+                                { count | losses = count.losses + 1 }
+
+                Nothing ->
+                    count
+        )
+        { wins = 0, draws = 0, losses = 0 }
         history
 
 

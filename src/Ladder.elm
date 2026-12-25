@@ -51,6 +51,7 @@ gone, loses the game.
 import Admins
 import Bot
 import Crypto.Hash
+import Curve
 import Duration
 import Effect.Command as Command exposing (BackendOnly, Command)
 import Effect.Lamdera exposing (ClientId, SessionId)
@@ -163,6 +164,7 @@ newProfile name now =
     , lastSeen = now
     , xp = 0
     , xpDay = 0
+    , curve = []
     }
 
 
@@ -283,6 +285,7 @@ myProfile sessionId model =
     , draws = profile.draws
     , losses = profile.losses
     , xp = profile.xp
+    , curve = profile.curve
     , signedIn = SeqDict.member sessionId model.signedIn
     , rank =
         leaderboardEntries model
@@ -781,6 +784,7 @@ botGenerator name now =
                     , losses = max 0 (games - wins - draws)
                     , xp = games * Levels.pastGame
                     , xpDay = 0
+                    , curve = []
                     , lastSeen = Effect.Time.millisToPosix (Effect.Time.posixToMillis now - round (daysAgo * 24 * 3600 * 1000))
                     }
               , persona = persona
@@ -1331,7 +1335,7 @@ finish game winner reason model =
             in
             { gained = total - (profileOf key model).xp, total = total }
 
-        record side after profile =
+        record side before after profile =
             if not rated then
                 { profile | lastSeen = model.now }
 
@@ -1364,6 +1368,14 @@ finish game winner reason model =
                                 0
                               )
                     , lastSeen = model.now
+                    , curve =
+                        Curve.add
+                            { startedAt = Effect.Time.posixToMillis game.startedAt
+                            , endedAt = nowMs model
+                            , before = before.value
+                            , after = after.value
+                            }
+                            profile.curve
                 }
 
         ended =
@@ -1371,8 +1383,8 @@ finish game winner reason model =
 
         model2 =
             model
-                |> setProfile game.x.player (record X xAfter (profileOf game.x.player model) |> withXp X)
-                |> setProfile game.o.player (record O oAfter (profileOf game.o.player model) |> withXp O)
+                |> setProfile game.x.player (record X game.x.ratingBefore xAfter (profileOf game.x.player model) |> withXp X)
+                |> setProfile game.o.player (record O game.o.ratingBefore oAfter (profileOf game.o.player model) |> withXp O)
 
         model3 =
             { model2

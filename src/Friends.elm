@@ -1,4 +1,4 @@
-module Friends exposing (botAccepts, carry, decline, follow, forget, invite, list, pendingInvite, presence, search, sendList)
+module Friends exposing (botAccepts, carry, decline, details, follow, forget, invite, list, pendingInvite, presence, search, sendList)
 
 {-| Friends, as in Tamalou (its docs/SPEC.md 7.16, itself as on Lichess): one follows a player, nobody has to accept.
 The list says who is online, and a player who is there can be invited to an unrated game.
@@ -15,6 +15,7 @@ import Effect.Lamdera exposing (SessionId)
 import Effect.Process
 import Effect.Task
 import Effect.Time
+import History
 import Ladder
 import List.Extra
 import Push
@@ -160,6 +161,34 @@ resolve me ref model =
 
         Nothing ->
             everybody model |> List.Extra.find (\key -> key /= me && Ladder.refOf key == ref)
+
+
+{-| A player's card. Their other games stay out of it: only mine against them.
+-}
+details : SessionId -> String -> BackendModel -> Maybe PlayerDetails
+details sessionId ref model =
+    let
+        me =
+            Ladder.keyOf sessionId model
+    in
+    resolve me ref model
+        |> Maybe.map
+            (\key ->
+                let
+                    profile =
+                        Ladder.profileOf key model
+                in
+                { ref = ref
+                , rating = profile.rating
+                , games = profile.games
+                , wins = profile.wins
+                , draws = profile.draws
+                , losses = profile.losses
+                , xp = profile.xp
+                , curve = profile.curve
+                , against = History.against me key model.history
+                }
+            )
 
 
 everybody : BackendModel -> List PlayerKey

@@ -7,6 +7,7 @@ import Audio exposing (Sound(..))
 import Bot
 import Browser exposing (UrlRequest(..))
 import Color
+import Curve
 import Debugger
 import Dict exposing (Dict)
 import Duration
@@ -226,7 +227,7 @@ init url key =
             , myGames = Nothing
             , friends = Nothing
             , friendSearch = ""
-            , playersFound = []
+            , playersFound = Nothing
             , replay = ReplayLoading
             }
 
@@ -876,7 +877,7 @@ update msg ({ localStorage } as model) =
                     update RedoMove model
 
         NavigateToFriends ->
-            ( { model | route = FriendsRoute, friendSearch = "", playersFound = [] }
+            ( { model | route = FriendsRoute, friendSearch = "", playersFound = Nothing }
             , Command.batch [ Nav.pushUrl model.key "/friends", Audio.playSound ButtonClickSound ]
             )
 
@@ -885,10 +886,11 @@ update msg ({ localStorage } as model) =
                 | friendSearch = search
                 , playersFound =
                     if String.length (String.trim search) >= 2 then
-                        model.playersFound
+                        -- Those that still match stay until the answer: never a row that no longer fits what is typed
+                        Maybe.andThen (Friends.View.stillMatching search) model.playersFound
 
                     else
-                        []
+                        Nothing
               }
             , if String.length (String.trim search) >= 2 then
                 Effect.Lamdera.sendToBackend (SearchPlayersToBackend search)
@@ -901,13 +903,15 @@ update msg ({ localStorage } as model) =
             -- My lists come back from the server; the search shows it at once
             ( { model
                 | playersFound =
-                    List.map
-                        (\row ->
-                            if row.ref == ref then
-                                { row | followed = on }
+                    Maybe.map
+                        (List.map
+                            (\row ->
+                                if row.ref == ref then
+                                    { row | followed = on }
 
-                            else
-                                row
+                                else
+                                    row
+                            )
                         )
                         model.playersFound
               }
@@ -1101,7 +1105,9 @@ update msg ({ localStorage } as model) =
                 ( model, Command.none )
 
             else
-                ( { model | playerCard = Just { ref = ref, name = name, rating = rating, step = CardMain } }, Command.none )
+                ( { model | playerCard = Just { ref = ref, name = name, rating = rating, step = CardMain, details = Nothing } }
+                , Effect.Lamdera.sendToBackend (PlayerToBackend ref)
+                )
 
         ClosePlayerCard ->
             ( { model | playerCard = Nothing }, Command.none )
@@ -1536,10 +1542,26 @@ updateFromBackend msg model =
 
         PlayersFoundToFrontend search rows ->
             if search == model.friendSearch then
-                ( { model | playersFound = rows }, Command.none )
+                ( { model | playersFound = Just rows }, Command.none )
 
             else
                 ( model, Command.none )
+
+        PlayerToFrontend details ->
+            ( { model
+                | playerCard =
+                    Maybe.map
+                        (\card ->
+                            if card.ref == details.ref then
+                                { card | details = Just details, rating = details.rating }
+
+                            else
+                                card
+                        )
+                        model.playerCard
+              }
+            , Command.none
+            )
 
         MyGamesToFrontend games ->
             ( { model | myGames = Just games }, Command.none )
@@ -3890,7 +3912,7 @@ viewAccount ({ t, c } as userConfig) model =
 
             Just me ->
                 [ T.h2 c t.accountTitle
-                , viewProfileSummary userConfig me
+                , viewProfileSummary userConfig model.now me
 
                 -- Game Center's own page: only the iPhone app from version 1.2 on
                 , if Maybe.map .gameCenter model.native == Just True then
@@ -4210,8 +4232,39 @@ viewLevel { t, c } xp gained =
         ]
 
 
-viewProfileSummary : UserConfig -> MyProfile -> Html FrontendMsg
-viewProfileSummary ({ t, c } as userConfig) me =
+gamesLine : Translation -> { a | games : Int, wins : Int, draws : Int, losses : Int } -> String
+gamesLine t figures =
+    String.fromInt figures.games
+        ++ " "
+        ++ (if figures.games == 1 then
+                t.gamePlayed
+
+            else
+                t.gamesPlayed
+           )
+        ++ " · "
+        ++ resultsLine t figures
+
+
+resultsLine : Translation -> { a | wins : Int, draws : Int, losses : Int } -> String
+resultsLine t { wins, draws, losses } =
+    [ ( wins, t.winsShort ), ( draws, t.drawsShort ), ( losses, t.lossesShort ) ]
+        |> List.map (\( count, label ) -> String.fromInt count ++ "\u{00A0}" ++ label)
+        |> String.join " · "
+
+
+viewCurve : UserConfig -> Effect.Time.Posix -> List CurvePoint -> Html FrontendMsg
+viewCurve { t, c } now curve =
+    Curve.view c
+        { ago = \at -> History.View.ago t now (Effect.Time.millisToPosix (at * 1000))
+        , label = t.ratingCurve
+        , empty = t.curveLater
+        }
+        curve
+
+
+viewProfileSummary : UserConfig -> Effect.Time.Posix -> MyProfile -> Html FrontendMsg
+viewProfileSummary ({ t, c } as userConfig) now me =
     let
         tier =
             Rating.tierFor me.rating
@@ -4230,30 +4283,9 @@ viewProfileSummary ({ t, c } as userConfig) me =
                 else
                     text ""
         , div [ style "opacity" "0.8", style "font-size" "0.85em" ]
-            [ text
-                (String.fromInt me.games
-                    ++ " "
-                    ++ (if me.games == 1 then
-                            t.gamePlayed
-
-                        else
-                            t.gamesPlayed
-                       )
-                    ++ " · "
-                    ++ String.fromInt me.wins
-                    ++ " "
-                    ++ t.winsShort
-                    ++ " · "
-                    ++ String.fromInt me.draws
-                    ++ " "
-                    ++ t.drawsShort
-                    ++ " · "
-                    ++ String.fromInt me.losses
-                    ++ " "
-                    ++ t.lossesShort
-                )
-            ]
+            [ text (gamesLine t me) ]
         , div [ style "margin" "6px 0", Dom.idToAttribute (Dom.id "my-level") ] [ viewLevel userConfig me.xp Nothing ]
+        , div [ style "width" "100%", style "max-width" "320px", style "margin" "4px auto", Dom.idToAttribute (Dom.id "my-curve") ] [ viewCurve userConfig now me.curve ]
         , case me.rank of
             Just rank ->
                 div [ style "font-size" "0.85em" ] [ text ("#" ++ String.fromInt rank ++ " " ++ t.inLeaderboard) ]
@@ -4287,6 +4319,38 @@ setBlocked ref name on model =
     }
 
 
+{-| Their level, their figures, their curve and my own games against them. The room is kept while the server answers:
+the buttons under it must not move under a finger.
+-}
+viewPlayerDetails : UserConfig -> Effect.Time.Posix -> Maybe PlayerDetails -> Html FrontendMsg
+viewPlayerDetails ({ t } as userConfig) now maybeDetails =
+    div
+        [ style "min-height" "210px"
+        , style "display" "flex"
+        , style "flex-direction" "column"
+        , style "justify-content" "center"
+        , style "gap" "10px"
+        , style "font-size" "0.65rem"
+        , style "line-height" "1.5"
+        , Dom.idToAttribute (Dom.id "player-details")
+        ]
+        (case maybeDetails of
+            Nothing ->
+                [ text "…" ]
+
+            Just details ->
+                [ viewLevel userConfig details.xp Nothing
+                , div [ style "opacity" "0.8", Dom.idToAttribute (Dom.id "player-figures") ] [ text (gamesLine t details) ]
+                , viewCurve userConfig now details.curve
+                , if details.against.wins + details.against.draws + details.against.losses == 0 then
+                    text ""
+
+                  else
+                    div [ Dom.idToAttribute (Dom.id "player-against") ] [ text (t.againstYou ++ resultsLine t details.against) ]
+                ]
+        )
+
+
 {-| Another player's card: their rating, Report (with a reason) and Block.
 Opened from the opponent's name in a game, the results and the leaderboard.
 -}
@@ -4313,9 +4377,17 @@ viewPlayerCard ({ t, c } as userConfig) model card =
         note content =
             div [ style "font-size" "0.65em", style "opacity" "0.8" ] [ text content ]
 
+        -- Two buttons share a line, so that the whole card holds on a small screen
+        pair =
+            div [ style "display" "grid", style "grid-template-columns" "repeat(auto-fit, minmax(88px, 1fr))", style "gap" "10px" ]
+
+        half =
+            [ style "padding" "10px 4px", style "font-size" "0.7em" ]
+
         blockButton =
             button
                 (Button.secondary userConfig
+                    ++ half
                     ++ [ onClick (BlockPlayer (not blocked)), Dom.idToAttribute (Dom.id "block-button") ]
                 )
                 [ text
@@ -4354,28 +4426,32 @@ viewPlayerCard ({ t, c } as userConfig) model card =
                             note t.blockExplain
 
                           else
-                            text ""
-                        , if known |> Maybe.map (\row -> row.presence == PresenceOnline && not blocked) |> Maybe.withDefault False then
-                            button (Button.primary userConfig ++ [ onClick (InvitePlayer card.ref), Dom.idToAttribute (Dom.id "card-invite") ]) [ text t.invite ]
-
-                          else
-                            text ""
+                            viewPlayerDetails userConfig model.now card.details
                         , if blocked then
                             text ""
 
                           else
-                            button
-                                (Button.primary userConfig ++ [ onClick (FollowPlayer card.ref (not followed)), Dom.idToAttribute (Dom.id "card-follow") ])
-                                [ text
-                                    (if followed then
-                                        t.unfollow
+                            pair
+                                [ if known |> Maybe.map (\row -> row.presence == PresenceOnline) |> Maybe.withDefault False then
+                                    button (Button.primary userConfig ++ half ++ [ onClick (InvitePlayer card.ref), Dom.idToAttribute (Dom.id "card-invite") ]) [ text t.invite ]
 
-                                     else
-                                        t.follow
-                                    )
+                                  else
+                                    text ""
+                                , button
+                                    (Button.primary userConfig ++ half ++ [ onClick (FollowPlayer card.ref (not followed)), Dom.idToAttribute (Dom.id "card-follow") ])
+                                    [ text
+                                        (if followed then
+                                            t.unfollow
+
+                                         else
+                                            t.follow
+                                        )
+                                    ]
                                 ]
-                        , button (Button.secondary userConfig ++ [ onClick ShowReportReasons, Dom.idToAttribute (Dom.id "report-button") ]) [ text t.reportPlayer ]
-                        , blockButton
+                        , pair
+                            [ button (Button.secondary userConfig ++ half ++ [ onClick ShowReportReasons, Dom.idToAttribute (Dom.id "report-button") ]) [ text t.reportPlayer ]
+                            , blockButton
+                            ]
                         , closeButton t.close
                         ]
 
