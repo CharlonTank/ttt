@@ -83,7 +83,7 @@ outsideTests =
         \_ ->
             case ask "awake" (at 1000000 freshBackend) of
                 ( LamderaRPC.ResultJson answer, True ) ->
-                    Json.Encode.encode 0 answer |> String.contains "\"tickedAt\":1000000" |> Expect.equal True
+                    Json.Encode.encode 0 answer |> String.contains ("\"tickedAt\":" ++ String.fromInt (t0 + 1000000)) |> Expect.equal True
 
                 _ ->
                     Expect.fail "expected JSON and the same model"
