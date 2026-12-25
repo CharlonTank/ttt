@@ -1866,9 +1866,10 @@ viewGameButton : UserConfig -> HtmlId -> String -> FrontendMsg -> Html FrontendM
 viewGameButton userConfig htmlId label msg =
     button
         (Button.secondary userConfig
-            ++ [ style "margin" "10px"
+            ++ [ style "margin" "10px 0"
                , style "width" "100%"
                , style "max-width" "300px"
+               , style "line-height" "1.4"
                , onClick msg
                , Dom.idToAttribute htmlId
                ]
@@ -1930,11 +1931,21 @@ playOnlineButton ({ t } as userConfig) model =
 
 viewHome : UserConfig -> FrontendModel -> Html FrontendMsg
 viewHome ({ t, c } as userConfig) model =
+    let
+        halfButton htmlId label msg =
+            button
+                (Button.secondary userConfig
+                    ++ [ style "flex" "1 1 0", style "min-width" "0", style "padding-left" "4px", style "padding-right" "4px", style "font-size" "clamp(11px, 3.7vw, 16px)", onClick msg, Dom.idToAttribute htmlId ]
+                )
+                [ text label ]
+    in
     div
         (Container.card c
             ++ [ style "text-align" "center"
-               , style "max-width" "400px"
-               , style "width" "90%"
+               , style "max-width" "440px"
+               , style "width" "92%"
+               , style "box-sizing" "border-box"
+               , style "padding" "30px 14px"
                , style "color" c.text
                , style "margin" "64px 0 16px"
                ]
@@ -1949,17 +1960,18 @@ viewHome ({ t, c } as userConfig) model =
                 , T.text c t.description
                 , playOnlineButton userConfig model
                 , viewGameButton userConfig (Dom.id "gameWithBot") t.playWithBot StartGameWithBot
-                , viewGameButton userConfig (Dom.id "leaderboard") t.leaderboardTitle NavigateToLeaderboard
-                , viewGameButton userConfig
-                    (Dom.id "friends")
-                    (case Friends.View.onlineCount model of
-                        0 ->
-                            t.friends
+                , div [ style "display" "flex", style "gap" "10px", style "width" "300px", style "max-width" "100%", style "margin" "10px auto" ]
+                    [ halfButton (Dom.id "leaderboard") t.leaderboardTitle NavigateToLeaderboard
+                    , halfButton (Dom.id "friends")
+                        (case Friends.View.onlineCount model of
+                            0 ->
+                                t.friends
 
-                        n ->
-                            t.friends ++ " (" ++ String.fromInt n ++ " " ++ t.presenceOnline ++ ")"
-                    )
-                    NavigateToFriends
+                            n ->
+                                t.friends ++ " (" ++ String.fromInt n ++ ")"
+                        )
+                        NavigateToFriends
+                    ]
                 , viewGameButton userConfig (Dom.id "toggleRules") t.rulesTitle ToggleRulesModal
                 , viewGameButton userConfig (Dom.id "challenge-friend") t.challengeFriend CreateChallenge
                 , viewGameButton userConfig (Dom.id "gameWithFriend") t.playWithFriend StartGameWithFriend
