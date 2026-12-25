@@ -18,6 +18,7 @@ import Frontend
 import GameLogic
 import I18n exposing (Language(..))
 import Id
+import UUID
 import Ladder
 import Names
 import Push
@@ -1244,7 +1245,7 @@ endedOnline result reason winners =
             { name = "Ana", rating = Rating.initial, ref = "a" }
     in
     OnlineGame
-        { id = Id.Id "1"
+        { id = Id.Id (UUID.forName "game" UUID.dnsNamespace)
         , me = seat
         , opponent = seat
         , boards = List.map (\winner -> { cells = List.repeat 9 Empty, winner = winner }) winners
