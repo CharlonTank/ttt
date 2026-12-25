@@ -1489,7 +1489,12 @@ view model =
                                 onlineGame.ending |> Maybe.map (viewOnlineResultModal userConfig model onlineGame.opponent onlineGame.rated) |> Maybe.withDefault (text "")
 
                             Just (OfflineGame offlineGame) ->
-                                offlineGame.gameResult |> Maybe.map (viewGameResultModal userConfig) |> Maybe.withDefault (text "")
+                                case offlineGame.opponent of
+                                    FriendOpponent ->
+                                        viewFriendResultModal userConfig offlineGame
+
+                                    BotOpponent _ ->
+                                        offlineGame.gameResult |> Maybe.map (viewGameResultModal userConfig) |> Maybe.withDefault (text "")
 
                             Nothing ->
                                 text ""
@@ -1845,7 +1850,7 @@ viewGame ({ t, c } as userConfig) model frontendGame mode =
                         viewBigBoard userConfig onlineGame isBotPlaying
 
                     OfflineGame offlineGame ->
-                        viewBigBoard userConfig offlineGame isBotPlaying
+                        viewBigBoard userConfig (bothSidesPlayHere offlineGame) isBotPlaying
                 ]
             ]
         , div
@@ -2610,6 +2615,19 @@ refactoredVersionOfViewLanguageSelector { c } selectedLang lang =
         [ lang |> languageToString |> String.toUpper |> text ]
 
 
+{-| Two people on one phone: whoever's turn it is plays here. The board only takes taps on selfSide's turn, so O
+could never play (Charles, 25/12/2026: « Offline game doesn't work »).
+-}
+bothSidesPlayHere : FrontendOfflineGame -> FrontendOfflineGame
+bothSidesPlayHere game =
+    case game.opponent of
+        FriendOpponent ->
+            { game | selfSide = game.currentPlayer }
+
+        BotOpponent _ ->
+            game
+
+
 viewBigBoard : UserConfig -> FrontendGameState a -> Bool -> Html FrontendMsg
 viewBigBoard ({ t, c } as userConfig) frontendGame isBotTurn =
     let
@@ -2972,6 +2990,58 @@ viewGameResultModal ({ t, c } as userConfig) gameResult =
                 [ text t.backToMenu ]
             ]
         ]
+
+
+{-| The end of a game between two people on one phone: who won, one more, or the menu. Not while they look back at
+the moves (undo hides it).
+-}
+viewFriendResultModal : UserConfig -> FrontendOfflineGame -> Html FrontendMsg
+viewFriendResultModal ({ t, c } as userConfig) game =
+    let
+        result =
+            case game.winner of
+                Just X ->
+                    Just t.playerXWins
+
+                Just O ->
+                    Just t.playerOWins
+
+                Nothing ->
+                    if isBigBoardComplete game.boards then
+                        Just t.draw
+
+                    else
+                        Nothing
+
+        isLastMoveShown =
+            game.currentMoveIndex >= List.length game.moveHistory - 1
+    in
+    case ( result, isLastMoveShown ) of
+        ( Just title, True ) ->
+            div
+                Modal.overlay
+                [ div
+                    (Modal.container c)
+                    [ T.h2 c title
+                    , button
+                        (Button.primary userConfig
+                            ++ [ onClick StartGameWithFriend
+                               , Dom.idToAttribute (Dom.id "friend-play-again")
+                               ]
+                        )
+                        [ text t.playAgain ]
+                    , button
+                        (Button.secondary userConfig
+                            ++ [ onClick ReturnToMenu
+                               , Dom.idToAttribute (Dom.id "back-to-menu-button")
+                               ]
+                        )
+                        [ text t.backToMenu ]
+                    ]
+                ]
+
+        _ ->
+            text ""
 
 
 viewLoadingScreen : UserConfig -> FrontendModel -> Html FrontendMsg

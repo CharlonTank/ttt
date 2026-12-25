@@ -217,6 +217,26 @@ firstLegal game =
         |> Maybe.map (\( b, c ) -> { boardIndex = b, cellIndex = c })
 
 
+{-| Every move of a game where both sides play their first legal move, and where it ends.
+-}
+friendGame : ( List Move, Play )
+friendGame =
+    let
+        go moves play =
+            case ( play.winner, GameLogic.getAllAvailableMoves play ) of
+                ( Nothing, ( boardIndex, cellIndex ) :: _ ) ->
+                    let
+                        next =
+                            { boardIndex = boardIndex, cellIndex = cellIndex }
+                    in
+                    go (next :: moves) (GameLogic.makeMove play next play.currentPlayer)
+
+                _ ->
+                    ( List.reverse moves, play )
+    in
+    go [] emptyPlay
+
+
 {-| Both humans play their first legal move until the game ends.
 -}
 playOut : Int -> BackendModel -> BackendModel
@@ -946,6 +966,46 @@ endToEndTests =
                         ]
                     )
                 ]
+            )
+        ]
+    , Effect.Test.start "Two friends on one phone play a whole game, X and O in turn, then one more (Charles 25/12/2026)"
+        (Time.millisToPosix t0)
+        config
+        [ Effect.Test.connectFrontend 0
+            s0
+            "/"
+            phone
+            (\client ->
+                client.click 1500 (Dom.id "gameWithFriend")
+                    :: List.map (\move -> client.click 100 (Frontend.cellId move.boardIndex move.cellIndex)) (Tuple.first friendGame)
+                    ++ [ client.checkModel 100
+                            (\model ->
+                                case model.frontendGame of
+                                    Just (OfflineGame game) ->
+                                        if game.winner == (Tuple.second friendGame).winner && game.boards == (Tuple.second friendGame).boards then
+                                            Ok ()
+
+                                        else
+                                            Err "the board is not the one they played"
+
+                                    _ ->
+                                        Err "no game on the phone"
+                            )
+                       , client.click 100 (Dom.id "friend-play-again")
+                       , client.checkModel 100
+                            (\model ->
+                                case model.frontendGame of
+                                    Just (OfflineGame game) ->
+                                        if game.moveHistory == [] && game.currentPlayer == X then
+                                            Ok ()
+
+                                        else
+                                            Err "the new game is not empty"
+
+                                    _ ->
+                                        Err "no second game"
+                            )
+                       ]
             )
         ]
     , Effect.Test.start "Create an account, log out, log back in"

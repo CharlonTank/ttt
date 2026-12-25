@@ -2,6 +2,12 @@
      the browser gives their height (env(safe-area-inset-top)) and the top buttons sit below them. Charles, 16/12/2026:
      « Le haut de l'écran est caché par les trucs natif d'iphone ». Lamdera writes the viewport tag before this file. -->
 <script>(function () { var m = document.querySelector('meta[name=viewport]'); if (m && m.content.indexOf('viewport-fit') < 0) m.content += ', viewport-fit=cover'; })();</script>
+<!-- No zoom on a double tap: two quick taps are two moves (Charles, 25/12/2026: « Double tap ca zoom »). touch-action
+     does it in every browser and leaves the pinch to those who need it; the app, like any game, does not zoom at all. -->
+<style>html, body, body * { touch-action: manipulation; }</style>
+<script>(function () { var m = document.querySelector('meta[name=viewport]'); if (m && (window.Capacitor || /MorpionApp\//.test(navigator.userAgent))) m.content = 'width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover'; })();</script>
+<!-- Plays without internet, bot or two people on one phone (public/sw.js) -->
+<script>if ('serviceWorker' in navigator && location.protocol === 'https:') window.addEventListener('load', function () { navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(function (e) { console.log('[offline] no service worker', String(e)); }); });</script>
 <!-- iOS specific meta tags -->
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">

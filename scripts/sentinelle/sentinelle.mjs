@@ -92,6 +92,20 @@ const CHECKS = {
     return 'a move each way';
   },
 
+  // Two people on one phone (O could never play until 25/12/2026), and no zoom on a double tap
+  async friend(p) {
+    await homeReady(p);
+    const touch = await p.evaluate(() => getComputedStyle(document.querySelector('#gameWithFriend')).touchAction);
+    if (touch !== 'manipulation') throw new Error('a double tap zooms: touch-action is ' + touch);
+    await p.locator('#gameWithFriend').tap();
+    for (let move = 1; move <= 4; move++) {
+      if (!(await waitFor(async () => (await playable(p).count()) > 0, 5000))) throw new Error(`nobody can play move ${move}`);
+      await playable(p).first().tap();
+      if (!(await waitFor(async () => (await filled(p)) >= move, 5000))) throw new Error(`move ${move} was not shown`);
+    }
+    return 'two moves each on one phone';
+  },
+
   async leaderboard(p) {
     await p.goto(SITE + '/leaderboard', { waitUntil: 'load', timeout: 30000 });
     const rows = await waitFor(async () => {
