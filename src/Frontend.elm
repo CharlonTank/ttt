@@ -1935,7 +1935,7 @@ viewHome ({ t, c } as userConfig) model =
         halfButton htmlId label msg =
             button
                 (Button.secondary userConfig
-                    ++ [ style "flex" "1 1 0", style "min-width" "0", style "padding-left" "4px", style "padding-right" "4px", style "font-size" "clamp(11px, 3.7vw, 16px)", onClick msg, Dom.idToAttribute htmlId ]
+                    ++ [ style "flex" "1 1 0", style "min-width" "0", style "padding-left" "4px", style "padding-right" "4px", style "font-size" "clamp(10px, 3.3vw, 14px)", onClick msg, Dom.idToAttribute htmlId ]
                 )
                 [ text label ]
     in
