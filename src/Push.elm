@@ -1,4 +1,4 @@
-module Push exposing (Note, answered, challengeNote, forgetVisit, inviteNote, register, relayReport, reminderNote, sendToSessions, turnNote)
+module Push exposing (Note, answered, challengeNote, forgetVisit, inviteNote, register, relayReport, reminderNote, sendToSessions, tournamentNote, turnNote)
 
 {-| Notifications on the phones of the iPhone and Android app. A device that
 allowed them sends its token (RegisterPushToBackend): Apple's (APNs, hex) or
@@ -240,6 +240,21 @@ inviteNote friend language =
                     ( friend ++ " challenges you!", "Open the game within 10 minutes to play." )
     in
     { kind = "invite", title = title, body = body, collapse = "invite", ttlS = 600, priority = 10 }
+
+
+{-| The tournament the player signed up for starts in ten minutes. -}
+tournamentNote : Language -> Note
+tournamentNote language =
+    let
+        ( title, body ) =
+            case language of
+                FR ->
+                    ( "Ton tournoi commence dans 10 minutes !", "Une heure, autant de parties que tu veux." )
+
+                EN ->
+                    ( "Your tournament starts in 10 minutes!", "One hour, as many games as you like." )
+    in
+    { kind = "tournament", title = title, body = body, collapse = "tournament", ttlS = 600, priority = 10 }
 
 
 {-| The reminders after 3, 7 and 14 days away (step 1, 2, 3). -}

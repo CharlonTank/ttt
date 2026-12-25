@@ -32,6 +32,8 @@ import Test exposing (Test, describe, test)
 import Test.Html.Query as Query
 import Test.Html.Selector as Selector
 import Time
+import Tournament
+import Tournament.Rules as Rules
 import Types exposing (..)
 import UUID
 import Url
@@ -56,6 +58,7 @@ suite =
         , describe "Experience and levels" levelTests
         , describe "Friends" friendTests
         , describe "Player card and rating curve" playerTests
+        , describe "Tournament" tournamentTests
         , describe "End to end" (List.map Effect.Test.toTest endToEndTests)
         ]
 
@@ -1102,6 +1105,68 @@ endToEndTests =
                 ]
             )
         ]
+    , Effect.Test.start "Two phones in a tournament: signed up, paired, a whole game, its points, and the next game by itself"
+        (Time.millisToPosix (tournamentStart - 11 * 60000))
+        config
+        [ Effect.Test.connectFrontend 0
+            s0
+            "/"
+            phone
+            (\ana ->
+                [ ana.click 1500 (Dom.id "tournament")
+                , ana.click 500 (Dom.id "tournament-join")
+                , ana.checkView 500 (Query.has [ Selector.id "tournament-in" ])
+                , ana.checkModel 60000
+                    (\model ->
+                        if Maybe.map .what model.tournament.notice == Just TournamentSoon then
+                            Ok ()
+
+                        else
+                            Err "not told that it starts soon"
+                    )
+                , Effect.Test.connectFrontend 0
+                    s1
+                    "/tournament"
+                    phone
+                    (\bob ->
+                        [ ana.click 600000 (Dom.id "tournament-play")
+                        , ana.checkView 200 (Query.has [ Selector.id "tournament-stop" ])
+                        , bob.click 100 (Dom.id "tournament-play")
+                        , ana.checkModel 500 (inTournamentGame "the first")
+                        , bob.checkModel 0 (inTournamentGame "the second")
+                        , Effect.Test.group
+                            (List.concatMap
+                                (\next -> [ ana.update 100 (CellClicked next), bob.update 100 (CellClicked next) ])
+                                (Tuple.first friendGame)
+                            )
+                        , ana.checkView 500 (Query.has [ Selector.id "tournament-score" ])
+                        , bob.checkView 0 (Query.has [ Selector.id "tournament-next" ])
+                        , Effect.Test.checkState 500
+                            (\data ->
+                                case SeqDict.values data.backend.finishedGames of
+                                    [ game ] ->
+                                        [ game.x.player, game.o.player ]
+                                            |> List.filterMap (\key -> SeqDict.get key data.backend.tournament.rows)
+                                            |> List.map .points
+                                            |> List.sort
+                                            |> (\points ->
+                                                    if points == [ 0, 2 ] then
+                                                        Ok ()
+
+                                                    else
+                                                        Err "the points are wrong"
+                                               )
+
+                                    _ ->
+                                        Err "one game expected"
+                            )
+                        , ana.checkModel 12000 (inTournamentGame "the first, for a second game")
+                        , bob.checkModel 0 (inTournamentGame "the second, for a second game")
+                        ]
+                    )
+                ]
+            )
+        ]
     , Effect.Test.start "Create an account, log out, log back in"
         (Time.millisToPosix t0)
         config
@@ -1511,6 +1576,7 @@ endedOnline result reason winners =
         , ending = Just { result = result, reason = reason, ratingBefore = Rating.initial, ratingAfter = Rating.initial, xpGained = 0, xpTotal = 0 }
         , rated = True
         , replayable = False
+        , tournament = Nothing
         }
 
 
@@ -2346,4 +2412,373 @@ historyTests =
             in
             [ after -3 FR, after 0 FR, after 59 FR, after 61 FR, after (3 * 24 * 60) FR, after (70 * 24 * 60) EN ]
                 |> Expect.equal [ "à l'instant", "à l'instant", "il y a 59 min", "il y a 1 h", "il y a 3 j", "2 mo ago" ]
+    ]
+
+
+
+-- TOURNAMENT
+
+
+{-| The one of 4 December 2025, 3 h in Paris: the first after t0. -}
+tournamentNumber : Int
+tournamentNumber =
+    490226
+
+
+tournamentStart : Int
+tournamentStart =
+    Rules.startMs tournamentNumber
+
+
+inTournamentGame : String -> FrontendModel -> Result String ()
+inTournamentGame who model =
+    case model.frontendGame of
+        Just (OnlineGame game) ->
+            if Maybe.map .number game.tournament == Just tournamentNumber && game.ending == Nothing then
+                Ok ()
+
+            else
+                Err (who ++ " is in another game")
+
+        _ ->
+            Err (who ++ " is not in a game")
+
+
+tournamentTests : List Test
+tournamentTests =
+    let
+        minute =
+            60000
+
+        clock ms model =
+            { model | now = Effect.Time.millisToPosix ms }
+
+        second ms model =
+            Ladder.tick (Effect.Time.millisToPosix ms) model |> drop |> Tournament.tick |> drop
+
+        -- Every `step` ms from one instant to another
+        run step from to model =
+            if from > to then
+                model
+
+            else
+                run step (from + step) to (second from model)
+
+        ask op sessionId client model =
+            Tournament.handle sessionId client op model |> drop
+
+        g0 =
+            GuestKey s0
+
+        g1 =
+            GuestKey s1
+
+        view sessionId model =
+            Tournament.viewFor (Ladder.keyOf sessionId model) Nothing model
+
+        before =
+            second (tournamentStart - 60 * minute) twoConnected
+
+        started =
+            second (tournamentStart + 1000) before
+
+        together =
+            started |> ask TournamentPlay s0 c0 |> ask TournamentPlay s1 c1
+
+        -- Both play their first legal move, from that instant on
+        playedFrom ms model =
+            case SeqDict.values model.games |> List.filter (\game -> game.x.player == g0 || game.o.player == g0) of
+                game :: _ ->
+                    case firstLegal game of
+                        Just next ->
+                            playedFrom (ms + 1000) (Ladder.move (sessionToMove game) game.id next (clock ms model) |> drop)
+
+                        Nothing ->
+                            model
+
+                [] ->
+                    model
+
+        rowOf key model =
+            SeqDict.get key model.tournament.rows
+
+        gamesOf key model =
+            rowOf key model |> Maybe.map .games
+
+        bots model =
+            SeqDict.toList model.tournament.rows
+                |> List.filter
+                    (\( key, _ ) ->
+                        case key of
+                            BotKey _ ->
+                                True
+
+                            _ ->
+                                False
+                    )
+
+        results list =
+            List.foldl (Rules.after 5) (Rules.joined 0) list
+
+        overHour =
+            together |> playedFrom (tournamentStart + 2000) |> run 5000 (tournamentStart + 90000) (tournamentStart + 60 * minute)
+    in
+    [ test "four a day, at 3, 9, 15 and 21 h in Paris, in winter and in summer" <|
+        \_ ->
+            -- 15 January 2026 at 12 h UTC, 15 July 2026 at 0 h UTC
+            [ 1768478400000, 1784073600000 ]
+                |> List.map (\ms -> Rules.dayFrom (Rules.numberAt ms) |> List.map (\number -> number - ms // 1000 // 3600))
+                |> Expect.equal [ [ 2, 8, 14, 20 ], [ 1, 7, 13, 19 ] ]
+    , test "the nights when the clocks change, 3 h in Paris stays 3 h in Paris" <|
+        \_ ->
+            -- From 21 h on Saturday to 3 h on Sunday: 5 hours on 29 March 2026, 7 on 25 October
+            [ Rules.nextOf 492980 - 492980, Rules.nextOf 498019 - 498019 ] |> Expect.equal [ 5, 7 ]
+    , test "it runs for an hour, and takes no new game in its last 5 minutes" <|
+        \_ ->
+            [ -1, 0, 55 * minute - 1, 55 * minute, 60 * minute - 1, 60 * minute ]
+                |> List.map (\ms -> ( Rules.running tournamentNumber (tournamentStart + ms), Rules.open tournamentNumber (tournamentStart + ms) ))
+                |> Expect.equal [ ( False, False ), ( True, True ), ( True, True ), ( True, False ), ( True, False ), ( False, False ) ]
+    , test "a win 2, a draw 1, a loss 0; two wins in a row and the next games count double, the one that ends it too" <|
+        \_ ->
+            results [ Won, Won, Won, Draw, Won, Lost, Draw ]
+                |> (\row -> ( row.points, row.sheet, ( row.games, row.wins, row.streak ) ))
+                |> Expect.equal ( 13, "22EC201", ( 7, 4, 0 ) )
+    , test "a sheet shows its points and which ones were doubled" <|
+        \_ ->
+            Rules.sheetMarks "20EA"
+                |> List.map (\mark -> ( mark.points, mark.doubled ))
+                |> Expect.equal [ ( 2, False ), ( 0, False ), ( 4, True ), ( 0, True ) ]
+    , test "the standings: more points, then fewer games, then the first to have them" <|
+        \_ ->
+            [ ( guest "a", { points = 4, games = 3, wins = 2, streak = 0, since = 1, sheet = "" } )
+            , ( guest "b", { points = 4, games = 2, wins = 2, streak = 0, since = 9, sheet = "" } )
+            , ( guest "c", { points = 6, games = 9, wins = 3, streak = 0, since = 9, sheet = "" } )
+            , ( guest "d", { points = 4, games = 2, wins = 2, streak = 0, since = 8, sheet = "" } )
+            ]
+                |> SeqDict.fromList
+                |> Rules.inOrder
+                |> List.map Tuple.first
+                |> Expect.equal (List.map guest [ "c", "d", "b", "a" ])
+    , test "signing up before the start: in the list with no game, and nobody is a bot" <|
+        \_ ->
+            before
+                |> ask TournamentJoin s0 c0
+                |> run 5000 (tournamentStart - 30 * minute) (tournamentStart - 1000)
+                |> (\model -> ( view s0 model |> .top |> List.map (\line -> ( line.isMe, line.games, line.ref )), model.tournament.called, List.length model.tournament.tables ))
+                |> Expect.equal ( [ ( True, 0, "" ) ], True, 0 )
+    , test "no game starts before it does" <|
+        \_ ->
+            before |> ask TournamentPlay s0 c0 |> ask TournamentPlay s1 c1 |> (\model -> ( SeqDict.size model.games, SeqDict.size model.tournament.rows )) |> Expect.equal ( 0, 0 )
+    , test "nor in its last minutes: the search stops" <|
+        \_ ->
+            started
+                |> ask TournamentPlay s0 c0
+                |> second (tournamentStart + 55 * minute)
+                |> ask TournamentPlay s1 c1
+                |> second (tournamentStart + 55 * minute + 1000)
+                |> (\model -> ( List.length model.tournament.searching, SeqDict.size model.games ))
+                |> Expect.equal ( 0, 0 )
+    , test "two people who search play each other, whatever their ratings" <|
+        \_ ->
+            let
+                strong =
+                    { started | guests = SeqDict.update s0 (Maybe.map (\p -> { p | rating = { value = 2400, deviation = 50, volatility = 0.06 } })) started.guests }
+            in
+            strong
+                |> ask TournamentPlay s0 c0
+                |> ask TournamentPlay s1 c1
+                |> .games
+                |> SeqDict.values
+                |> List.map (\game -> ( List.length (List.filter (\seat -> List.member seat.player [ g0, g1 ]) [ game.x, game.o ]), game.rated, Maybe.map .number game.tournament ))
+                |> Expect.equal [ ( 2, True, Just tournamentNumber ) ]
+    , test "alone, a bot comes within seconds, and it is in the standings like anybody" <|
+        \_ ->
+            started
+                |> ask TournamentPlay s0 c0
+                |> run 1000 (tournamentStart + 2000) (tournamentStart + 14000)
+                |> (\model ->
+                        SeqDict.values model.games
+                            |> List.map (\game -> List.all (\seat -> SeqDict.member seat.player model.tournament.rows) [ game.x, game.o ])
+                   )
+                |> Expect.equal [ True ]
+    , test "blocked players never meet there" <|
+        \_ ->
+            let
+                blocked =
+                    { started | blocks = SeqDict.singleton g0 [ { ref = Ladder.refOf g1, name = "x" } ] }
+                        |> ask TournamentPlay s0 c0
+                        |> ask TournamentPlay s1 c1
+                        |> run 1000 (tournamentStart + 2000) (tournamentStart + 14000)
+            in
+            SeqDict.values blocked.games
+                |> List.map (\game -> List.length (List.filter (\seat -> List.member seat.player [ g0, g1 ]) [ game.x, game.o ]))
+                |> Expect.equal [ 1, 1 ]
+    , test "stopping the search, or leaving the app, and no game comes" <|
+        \_ ->
+            started
+                |> ask TournamentPlay s0 c0
+                |> ask TournamentStop s0 c0
+                |> ask TournamentPlay s1 c1
+                |> Ladder.disconnected s1 c1
+                |> drop
+                |> run 1000 (tournamentStart + 2000) (tournamentStart + 20000)
+                |> (\model -> ( SeqDict.size model.games, List.length model.tournament.searching ))
+                |> Expect.equal ( 0, 0 )
+    , test "a game played to its end: 2 points and 0, its score goes with it, both ratings move" <|
+        \_ ->
+            let
+                model =
+                    together |> playedFrom (tournamentStart + 2000)
+            in
+            ( [ g0, g1 ] |> List.filterMap (\key -> rowOf key model) |> List.map (\row -> ( row.points, row.sheet )) |> List.sort
+            , endedGame model |> Maybe.andThen .tournament |> Maybe.map (\part -> List.filterMap identity [ part.x, part.o ] |> List.map .points |> List.sort)
+            , (Ladder.myProfile s0 model).rating.value /= 1500
+            )
+                |> Expect.equal ( [ ( 0, "0" ), ( 2, "2" ) ], Just [ 0, 2 ], True )
+    , test "a game that ends after the tournament does not count, nor does an aborted one" <|
+        \_ ->
+            let
+                late =
+                    before
+                        |> clock (tournamentStart + 55 * minute - 1000)
+                        |> ask TournamentPlay s0 c0
+                        |> ask TournamentPlay s1 c1
+                        |> playedFrom (tournamentStart + 60 * minute - 5000)
+
+                aborted =
+                    SeqDict.values together.games |> List.foldl (\game model -> Ladder.abandon s0 game.id model |> drop) together
+            in
+            ( SeqDict.size late.finishedGames, [ gamesOf g0 late, gamesOf g1 aborted ], [ late, aborted ] |> List.filterMap endedGame |> List.filterMap .tournament |> List.map .x )
+                |> Expect.equal ( 1, [ Just 0, Just 0 ], [ Nothing, Nothing ] )
+    , test "bots play it from its start to its end: eleven regulars at least, 8 to 25 games each" <|
+        \_ ->
+            let
+                model =
+                    started |> run 5000 (tournamentStart + 5000) (tournamentStart + 60 * minute - 5000)
+
+                games =
+                    SeqDict.keys model.tournament.regulars |> List.filterMap (\botId -> gamesOf (BotKey botId) model)
+            in
+            Expect.all
+                [ \_ ->
+                    ( List.length games, List.all (\n -> n >= 8 && n <= 25) games, List.length (bots model) >= 11 && List.isEmpty model.tournament.tables )
+                        |> Expect.equal ( 11, True, True )
+
+                -- Their curves look like anybody's: a game lasts a while, the first one too
+                , \_ ->
+                    SeqDict.keys model.tournament.regulars
+                        |> List.map (\botId -> (Ladder.profileOf (BotKey botId) model).curve |> List.map .at)
+                        |> List.filter (\instants -> List.map2 (\later sooner -> later - sooner >= 100) instants (List.drop 1 instants) |> List.any not)
+                        |> Expect.equal []
+                ]
+                ()
+    , test "a bot at a table is playing for everybody: its friends see it, nobody is given it" <|
+        \_ ->
+            let
+                model =
+                    started |> run 1000 (tournamentStart + 2000) (tournamentStart + 60000)
+
+                seated =
+                    List.concatMap (\table -> [ table.x, table.o ]) model.tournament.tables
+            in
+            ( List.length seated >= 8
+            , List.all (\botId -> Friends.presence (BotKey botId) model == PresencePlaying) seated
+            , List.length seated == List.length (List.map identity (SeqDict.keys (SeqDict.fromList (List.map (\id -> ( id, () )) seated))))
+            )
+                |> Expect.equal ( True, True, True )
+    , test "its games between bots leave nothing heavy behind: no kept game, no history" <|
+        \_ ->
+            started
+                |> run 5000 (tournamentStart + 5000) (tournamentStart + 30 * minute)
+                |> (\model -> ( SeqDict.size model.finishedGames, List.length model.history, List.length (List.filter (\( _, row ) -> row.games > 0) (bots model)) > 8 ))
+                |> Expect.equal ( 0, 0, True )
+    , test "the end: a podium of three with its medals, the place of who played, and the next tournament with nobody in it" <|
+        \_ ->
+            case overHour.tournament.previous of
+                Just past ->
+                    Expect.all
+                        [ \_ -> List.map .place past.podium |> Expect.equal [ 1, 2, 3 ]
+                        , \_ ->
+                            List.map (\seat -> Tournament.medalsOf seat.player overHour |> (\m -> [ m.gold, m.silver, m.bronze ])) past.podium
+                                |> Expect.equal [ [ 1, 0, 0 ], [ 0, 1, 0 ], [ 0, 0, 1 ] ]
+                        , \_ -> List.map (\key -> SeqDict.member key past.people) [ g0, g1 ] |> Expect.equal [ True, True ]
+                        , \_ -> SeqDict.size past.people |> Expect.equal 2
+                        , \_ -> ( overHour.tournament.number, SeqDict.size overHour.tournament.rows, SeqDict.size overHour.tournament.regulars ) |> Expect.equal ( tournamentNumber + 6, 0, 0 )
+                        , \_ -> (view s0 overHour).previous |> Maybe.andThen .me |> Maybe.map .place |> Expect.notEqual Nothing
+                        ]
+                        ()
+
+                Nothing ->
+                    Expect.fail "no tournament kept"
+    , test "whoever signed up and never played did not take part" <|
+        \_ ->
+            before
+                |> ask TournamentJoin s0 c0
+                |> run 5000 (tournamentStart + 5000) (tournamentStart + 60 * minute)
+                |> (\model -> (view s0 model).previous |> Maybe.map (\past -> ( past.me, List.length past.podium )))
+                |> Expect.equal (Just ( Nothing, 3 ))
+    , test "a guest who makes an account keeps their row, their place and their medals" <|
+        \_ ->
+            let
+                medal =
+                    { gold = 1, silver = 0, bronze = 0 }
+
+                over =
+                    { overHour | tournament = overHour.tournament |> (\state -> { state | medals = SeqDict.insert g0 medal state.medals }) }
+
+                running =
+                    together |> playedFrom (tournamentStart + 2000) |> Accounts.register s0 "Charlon" "secret1" |> drop
+
+                signed =
+                    over |> Accounts.register s0 "Charlon" "secret1" |> drop
+            in
+            ( ( gamesOf (Ladder.keyOf s0 running) running, gamesOf g0 running )
+            , ( Tournament.medalsOf (Ladder.keyOf s0 signed) signed, Tournament.medalsOf g0 signed )
+            , (view s0 signed).previous |> Maybe.andThen .me |> Maybe.map .place |> (/=) Nothing
+            )
+                |> Expect.equal ( ( Just 1, Nothing ), ( medal, { gold = 0, silver = 0, bronze = 0 } ), True )
+    , test "a deleted account leaves the standings, the podium and the medals" <|
+        \_ ->
+            let
+                account =
+                    started |> Accounts.register s0 "Charlon" "secret1" |> drop
+
+                key =
+                    Ladder.keyOf s0 account
+
+                state =
+                    account.tournament
+
+                deleted =
+                    { account
+                        | tournament =
+                            { state
+                                | rows = SeqDict.insert key (results [ Won ]) state.rows
+                                , medals = SeqDict.insert key { gold = 1, silver = 0, bronze = 0 } state.medals
+                                , previous = Just { number = 1, players = 1, podium = [ { player = key, place = 1, points = 2, games = 1 } ], people = SeqDict.singleton key { place = 1, points = 2 } }
+                            }
+                    }
+                        |> Accounts.delete s0 "secret1"
+                        |> drop
+            in
+            ( SeqDict.member key deleted.tournament.rows
+            , SeqDict.member key deleted.tournament.medals
+            , deleted.tournament.previous |> Maybe.map (\past -> ( List.length past.podium, SeqDict.size past.people ))
+            )
+                |> Expect.equal ( False, False, Just ( 0, 0 ) )
+    , test "a player of the standings can be reported or blocked from there" <|
+        \_ ->
+            let
+                other =
+                    started |> run 1000 (tournamentStart + 2000) (tournamentStart + 60000)
+            in
+            case (view s0 other).top |> List.head of
+                Just line ->
+                    Ladder.block s0 line.ref True other |> drop |> Ladder.myProfile s0 |> .blocked |> List.map .name |> Expect.equal [ line.name ]
+
+                Nothing ->
+                    Expect.fail "no standings"
+    , test "the notification of the start, in both languages" <|
+        \_ ->
+            [ FR, EN ] |> List.map (Push.tournamentNote >> .title) |> Expect.equal [ "Ton tournoi commence dans 10 minutes !", "Your tournament starts in 10 minutes!" ]
     ]

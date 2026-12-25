@@ -15,6 +15,8 @@ import Ladder
 import Push
 import Random
 import SeqDict
+import Tournament
+import Tournament.Rules
 import Types exposing (..)
 
 
@@ -68,6 +70,7 @@ init =
       , history = []
       , follows = SeqDict.empty
       , invitedAt = SeqDict.empty
+      , tournament = Tournament.Rules.init
       }
     , Command.none
     )
@@ -86,7 +89,14 @@ update msg model =
             Ladder.disconnected sessionId clientId model
 
         BackendTick now ->
-            Ladder.tick now model
+            let
+                ( model2, cmd ) =
+                    Ladder.tick now model
+
+                ( model3, tournamentCmd ) =
+                    Tournament.tick model2
+            in
+            ( model3, Command.batch [ cmd, tournamentCmd ] )
 
         BotAcceptsDue code ->
             Friends.botAccepts code model
@@ -115,6 +125,7 @@ updateFromFrontend sessionId clientId msg model =
             -- websocket was kept across a deploy and no ClientConnected came
             Ladder.connected sessionId clientId (Push.forgetVisit (Ladder.keyOf sessionId model) model)
                 |> (\( model2, cmd ) -> ( model2, Command.batch [ cmd, Friends.sendList sessionId model2, Friends.pendingInvite sessionId model2 ] ))
+                |> (\( model2, cmd ) -> Tournament.handle sessionId clientId TournamentInfo model2 |> Tuple.mapSecond (\cmd2 -> Command.batch [ cmd, cmd2 ]))
 
         RequestBackendModelToBackend ->
             -- The backend model holds every account and every session id: it is not
@@ -122,7 +133,7 @@ updateFromFrontend sessionId clientId msg model =
             ( model, Command.none )
 
         JoinMatchmakingToBackend ->
-            Ladder.join sessionId model
+            Ladder.join sessionId (Tournament.stopSearch (Ladder.keyOf sessionId model) model)
 
         LeaveMatchmakingToBackend ->
             Ladder.leave sessionId model
@@ -201,6 +212,9 @@ updateFromFrontend sessionId clientId msg model =
 
         DeclineInviteToBackend code ->
             Friends.decline sessionId code model
+
+        TournamentToBackend op ->
+            Tournament.handle sessionId clientId op model
 
         RegisterPushToBackend token language ->
             ( Push.register sessionId token language model, Command.none )

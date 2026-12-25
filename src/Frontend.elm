@@ -61,6 +61,7 @@ import SeqDict
 import String
 import SvgIcons
 import Theme exposing (..)
+import Tournament.View
 import Tutorial.Tutorial exposing (getTutorialBoard, isTutorialMoveValid)
 import Tutorial.Types exposing (TutorialStep(..))
 import Tutorial.View exposing (viewTutorialCell)
@@ -79,8 +80,8 @@ app_ =
     { init = init
     , onUrlRequest = UrlClicked
     , onUrlChange = UrlChanged
-    , update = \msg model -> withDevice model (update msg model)
-    , updateFromBackend = \msg model -> withDevice model (updateFromBackend msg model)
+    , update = \msg model -> withDevice model (update msg model) |> Tournament.View.follow model
+    , updateFromBackend = \msg model -> withDevice model (updateFromBackend msg model) |> Tournament.View.follow model
     , subscriptions = subscriptions
     , view = view
     }
@@ -228,6 +229,7 @@ init url key =
             , friends = Nothing
             , friendSearch = ""
             , playersFound = Nothing
+            , tournament = Tournament.View.init
             , replay = ReplayLoading
             }
 
@@ -261,6 +263,7 @@ init url key =
           else
             requestGames route
         , Effect.Task.perform GotTime Effect.Time.now
+        , Tournament.View.askUtcOffset
         ]
     )
 
@@ -279,6 +282,9 @@ routeFromUrl url =
 
         "/friends" ->
             FriendsRoute
+
+        "/tournament" ->
+            TournamentRoute
 
         _ ->
             case String.split "/" url.path of
@@ -517,7 +523,7 @@ update msg ({ localStorage } as model) =
               }
             , Command.batch
                 [ Audio.playSound ButtonClickSound
-                , if model.route == AccountRoute || model.route == LeaderboardRoute then
+                , if model.route == AccountRoute || model.route == LeaderboardRoute || model.route == TournamentRoute then
                     Nav.pushUrl model.key "/"
 
                   else
@@ -881,6 +887,18 @@ update msg ({ localStorage } as model) =
             , Command.batch [ Nav.pushUrl model.key "/friends", Audio.playSound ButtonClickSound ]
             )
 
+        NavigateToTournament ->
+            Tournament.View.navigate model
+
+        TournamentAsked op ->
+            Tournament.View.asked op model
+
+        GotUtcOffset minutes ->
+            ( { model | tournament = model.tournament |> (\page -> { page | utcOffset = minutes }) }, Command.none )
+
+        DismissTournamentNotice ->
+            ( { model | tournament = model.tournament |> (\page -> { page | notice = Nothing }) }, Command.none )
+
         UpdateFriendSearch search ->
             ( { model
                 | friendSearch = search
@@ -1198,6 +1216,13 @@ update msg ({ localStorage } as model) =
                 NativePushToken token ->
                     ( model, Effect.Lamdera.sendToBackend (RegisterPushToBackend token model.localStorage.language) )
 
+                NativePushOpened "tournament" ->
+                    if isPlaying model then
+                        ( model, Command.none )
+
+                    else
+                        Tournament.View.navigate model
+
                 NativeCopied ->
                     ( { model | linkCopied = True }, Command.none )
 
@@ -1254,6 +1279,9 @@ requestGames route =
 
         FriendsRoute ->
             Effect.Lamdera.sendToBackend FriendsToBackend
+
+        TournamentRoute ->
+            Effect.Lamdera.sendToBackend (TournamentToBackend TournamentInfo)
 
         _ ->
             Command.none
@@ -1540,6 +1568,9 @@ updateFromBackend msg model =
         FriendsToFrontend list ->
             ( { model | friends = Just list }, Command.none )
 
+        TournamentToFrontend view_ ->
+            ( Tournament.View.received view_ model, Command.none )
+
         PlayersFoundToFrontend search rows ->
             if search == model.friendSearch then
                 ( { model | playersFound = Just rows }, Command.none )
@@ -1815,6 +1846,9 @@ view model =
                     ( FriendsRoute, _, _ ) ->
                         Friends.View.friends userConfig model
 
+                    ( TournamentRoute, _, _ ) ->
+                        Tournament.View.page userConfig model
+
                     ( ReplayRoute _, _, _ ) ->
                         History.View.replay userConfig
                             (\replay -> viewBigBoard userConfig (History.frozen replay) False)
@@ -1859,6 +1893,7 @@ view model =
 
                          else
                             text ""
+                       , Tournament.View.notice userConfig model
                        , viewUpdatePopup userConfig model
                        , case model.feedback of
                             Just form ->
@@ -1981,6 +2016,7 @@ viewHome ({ t, c } as userConfig) model =
                 , T.h1 c t.welcome
                 , T.text c t.description
                 , playOnlineButton userConfig model
+                , Tournament.View.homeButton userConfig model
                 , viewGameButton userConfig (Dom.id "gameWithBot") t.playWithBot StartGameWithBot
                 , div [ style "display" "flex", style "gap" "10px", style "width" "300px", style "max-width" "100%", style "margin" "10px auto" ]
                     [ halfButton (Dom.id "leaderboard") t.leaderboardTitle NavigateToLeaderboard
@@ -3576,7 +3612,7 @@ tierEmoji tier =
 
 
 viewOnlineResultModal : UserConfig -> FrontendModel -> FrontendOnlineGame -> GameEnding -> Html FrontendMsg
-viewOnlineResultModal ({ t, c } as userConfig) model { id, opponent, rated, replayable } ending =
+viewOnlineResultModal ({ t, c } as userConfig) model ({ id, opponent, rated, replayable } as onlineGame) ending =
     let
         delta =
             round ending.ratingAfter.value - round ending.ratingBefore.value
@@ -3648,6 +3684,7 @@ viewOnlineResultModal ({ t, c } as userConfig) model { id, opponent, rated, repl
 
                 _ ->
                     text ""
+            , Tournament.View.resultPoints userConfig model onlineGame ending
             , if not rated then
                 div [ style "margin" "16px 0", style "font-size" "0.7em", style "opacity" "0.8" ] [ text t.casualGame ]
 
@@ -3712,7 +3749,10 @@ viewOnlineResultModal ({ t, c } as userConfig) model { id, opponent, rated, repl
                     , viewLevel userConfig ending.xpTotal (Just ending.xpGained)
                     ]
             , div [ style "display" "flex", style "flex-direction" "column", style "gap" "10px" ]
-                [ if rated then
+                [ if onlineGame.tournament /= Nothing then
+                    Tournament.View.resultPrimary userConfig model onlineGame
+
+                  else if rated then
                     button
                         (Button.primary userConfig
                             ++ [ onClick StartOnlineGame
@@ -3729,6 +3769,11 @@ viewOnlineResultModal ({ t, c } as userConfig) model { id, opponent, rated, repl
                                ]
                         )
                         [ text t.challengeAgain ]
+                , if onlineGame.tournament /= Nothing then
+                    Tournament.View.backButton userConfig
+
+                  else
+                    Tournament.View.invitation userConfig model onlineGame
                 , if replayable then
                     button
                         (Button.secondary userConfig
@@ -4626,6 +4671,9 @@ feedbackContext model =
 
                 FriendsRoute ->
                     "amis"
+
+                TournamentRoute ->
+                    "tournoi"
 
                 ReplayRoute _ ->
                     "revoir une partie"
