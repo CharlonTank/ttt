@@ -1069,19 +1069,19 @@ endToEndTests =
             phone
             (\ana ->
                 [ ana.click 1500 (Dom.id "profile-chip")
-                , ana.input 100 (Dom.id "account-name") "Marion7"
+                , ana.input 100 (Dom.id "account-name") "Zorglub7"
                 , ana.input 100 (Dom.id "account-password") "secret1"
                 , ana.click 100 (Dom.id "account-submit")
-                , ana.checkModel 500 (checkMe (\me -> if me.name == "Marion7" then Ok () else Err "not registered"))
+                , ana.checkModel 500 (checkMe (\me -> if me.name == "Zorglub7" then Ok () else Err "not registered"))
                 , Effect.Test.connectFrontend 0
                     s1
                     "/"
                     phone
                     (\bob ->
                         [ bob.click 1500 (Dom.id "friends")
-                        , bob.input 300 (Dom.id "friend-search") "mario"
+                        , bob.input 300 (Dom.id "friend-search") "ORGLU"
                         , bob.click 500 (Dom.id "invite-players-found-0")
-                        , bob.checkModel 500 (\model -> if model.challenge == InvitedPlayer "Marion7" then Ok () else Err "the inviter does not wait")
+                        , bob.checkModel 500 (\model -> if model.challenge == InvitedPlayer "Zorglub7" then Ok () else Err "the inviter does not wait")
                         , ana.click 500 (Dom.id "invite-accept")
                         , ana.checkModel 500 (inOnlineGame "the invited player")
                         , bob.checkModel 100 (inOnlineGame "the inviter")
