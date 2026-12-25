@@ -7,6 +7,7 @@ import AppVersions
 import Backend
 import Crypto.Hash
 import Curve
+import Dict
 import Effect.Browser.Dom as Dom
 import Effect.Command exposing (BackendOnly, Command)
 import Effect.Http exposing (Response(..))
@@ -22,10 +23,13 @@ import History
 import History.View as HistoryView
 import I18n exposing (Language(..))
 import Id exposing (Id(..))
+import Json.Encode
 import Ladder
+import LamderaRPC
 import Levels
 import Names
 import Push
+import RPC
 import Rating
 import SeqDict
 import Test exposing (Test, describe, test)
@@ -59,8 +63,39 @@ suite =
         , describe "Friends" friendTests
         , describe "Player card and rating curve" playerTests
         , describe "Tournament" tournamentTests
+        , describe "Called from outside" outsideTests
         , describe "End to end" (List.map Effect.Test.toTest endToEndTests)
         ]
+
+
+
+-- CALLED FROM OUTSIDE (RPC.elm)
+
+
+outsideTests : List Test
+outsideTests =
+    let
+        ask endpoint model =
+            RPC.lamdera_handleEndpoints Json.Encode.null { sessionId = "s", endpoint = endpoint, requestId = "r", headers = Dict.empty, body = LamderaRPC.BodyString "" } model
+                |> (\( result, after, _ ) -> ( result, after == model ))
+    in
+    [ test "the relay hears when the server last ticked, and nothing changes" <|
+        \_ ->
+            case ask "awake" (at 1000000 freshBackend) of
+                ( LamderaRPC.ResultJson answer, True ) ->
+                    Json.Encode.encode 0 answer |> String.contains "\"tickedAt\":1000000" |> Expect.equal True
+
+                _ ->
+                    Expect.fail "expected JSON and the same model"
+    , test "nothing else answers" <|
+        \_ ->
+            case ask "accounts" freshBackend of
+                ( LamderaRPC.ResultRaw 404 _ _ _, True ) ->
+                    Expect.pass
+
+                _ ->
+                    Expect.fail "expected a 404"
+    ]
 
 
 

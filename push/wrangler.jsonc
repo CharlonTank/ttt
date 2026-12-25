@@ -13,6 +13,8 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
   "workers_dev": true,
+  // Wakes the game's server before and during the tournaments (src/awake.ts decides at each call)
+  "triggers": { "crons": ["*/5 * * * *"] },
   "observability": { "enabled": true },
   "kv_namespaces": [{ "binding": "REPORTS", "id": "3bc173234ef346aa8a6d17968b35308c" }]
 }

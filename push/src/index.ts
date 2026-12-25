@@ -44,6 +44,7 @@
 // exchanged at Google's token endpoint for an access token valid an hour, kept 50 minutes per isolate.
 // Tokens are never logged.
 
+import { due, wake, type Wake } from './awake';
 import { checkAppleToken } from './apple';
 
 export interface Env {
@@ -55,6 +56,7 @@ export interface Env {
   REPORTS?: KVNamespace;
 }
 
+const GAME_AWAKE = 'https://morpion.lamdera.app/_r/awake';
 const TEAM_ID = 'ARMKV2N3T8';
 const TOPIC = 'app.charlon.morpion';
 const SOUND = 'morpion.caf'; // in the app's bundle (capacitor/ios/App/App/morpion.caf)
@@ -70,6 +72,16 @@ let cached: { kid: string; jwt: string; at: number } | null = null;
 let fcmCached: { email: string; token: string; at: number } | null = null;
 
 export default {
+  /** Every five minutes (wrangler.jsonc): wakes the game's server when something is due (awake.ts), and keeps the last calls. */
+  async scheduled(event: ScheduledController, env: Env): Promise<void> {
+    if (!due(event.scheduledTime)) return;
+    const call = await wake(GAME_AWAKE, Date.now());
+    console.log('awake', JSON.stringify(call));
+    if (!env.REPORTS) return;
+    const before = ((await env.REPORTS.get('awake', 'json')) as Wake[] | null) ?? [];
+    await env.REPORTS.put('awake', JSON.stringify([call, ...before].slice(0, 100)));
+  },
+
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === 'GET' && url.pathname === '/') {
