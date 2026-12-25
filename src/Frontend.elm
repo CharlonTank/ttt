@@ -1,5 +1,6 @@
 module Frontend exposing (..)
 
+import Achievements
 import Admin exposing (view)
 import AppVersions
 import Audio exposing (Sound(..))
@@ -71,11 +72,104 @@ app_ =
     { init = init
     , onUrlRequest = UrlClicked
     , onUrlChange = UrlChanged
-    , update = update
-    , updateFromBackend = updateFromBackend
+    , update = \msg model -> withDevice model (update msg model)
+    , updateFromBackend = \msg model -> withDevice model (updateFromBackend msg model)
     , subscriptions = subscriptions
     , view = view
     }
+
+
+{-| What the phone does around a game, whatever message changed it: the screen stays on while one is played, the
+iPhone's Game Center gets what was earned, and a player who just won may be asked for a rating by the store.
+-}
+withDevice : FrontendModel -> ( FrontendModel, Command FrontendOnly ToBackend FrontendMsg ) -> ( FrontendModel, Command FrontendOnly ToBackend FrontendMsg )
+withDevice before ( after, command ) =
+    let
+        justEnded =
+            case ( endedGame before, endedGame after ) of
+                ( Nothing, Just game ) ->
+                    Just game
+
+                _ ->
+                    Nothing
+
+        earned =
+            (justEnded |> Maybe.map Achievements.fromGame |> Maybe.withDefault [])
+                ++ (if after.me /= before.me then
+                        after.me |> Maybe.map Achievements.fromProfile |> Maybe.withDefault []
+
+                    else
+                        []
+                   )
+
+        wonOnline =
+            case justEnded of
+                Just (OnlineGame game) ->
+                    Maybe.map .result game.ending == Just Won
+
+                _ ->
+                    False
+    in
+    ( after
+    , Command.batch
+        [ command
+        , if isPlaying before /= isPlaying after then
+            Native.keepAwake (isPlaying after)
+
+          else
+            Command.none
+        , if earned == [] then
+            Command.none
+
+          else
+            Native.achievements earned
+        , if wonOnline && Maybe.withDefault 0 (Maybe.map .games after.me) >= gamesBeforeReview then
+            Native.askReview
+
+          else
+            Command.none
+        ]
+    )
+
+
+{-| Tamalou's number (owner 22/11/2026: 50 games left almost nobody to ask).
+-}
+gamesBeforeReview : Int
+gamesBeforeReview =
+    8
+
+
+{-| The game on the screen, once it is over.
+-}
+endedGame : FrontendModel -> Maybe FrontendGame
+endedGame model =
+    case ( model.route, model.frontendGame ) of
+        ( GameRoute _, Just (OnlineGame game) ) ->
+            if game.ending /= Nothing then
+                model.frontendGame
+
+            else
+                Nothing
+
+        ( GameRoute _, Just (OfflineGame game) ) ->
+            if game.winner /= Nothing || isBigBoardComplete game.boards then
+                model.frontendGame
+
+            else
+                Nothing
+
+        _ ->
+            Nothing
+
+
+isPlaying : FrontendModel -> Bool
+isPlaying model =
+    case ( model.route, model.frontendGame ) of
+        ( GameRoute _, Just _ ) ->
+            endedGame model == Nothing
+
+        _ ->
+            False
 
 
 init : Url.Url -> Key -> ( FrontendModel, Command FrontendOnly ToBackend FrontendMsg )
@@ -781,6 +875,9 @@ update msg ({ localStorage } as model) =
         DeleteAccountSubmitted ->
             updateAccountForm (\form -> { form | waiting = True, error = Nothing }) model
                 |> Tuple.mapSecond (\_ -> Effect.Lamdera.sendToBackend (DeleteAccountToBackend model.accountForm.password))
+
+        ShowAchievements ->
+            ( model, Command.batch [ Audio.playSound ButtonClickSound, Native.showAchievements ] )
 
         SignInWithApple op ->
             updateAccountForm (\form -> { form | waiting = True, error = Nothing }) model
@@ -3034,6 +3131,7 @@ viewFriendResultModal ({ t, c } as userConfig) game =
                         (Button.secondary userConfig
                             ++ [ onClick ReturnToMenu
                                , Dom.idToAttribute (Dom.id "back-to-menu-button")
+                               , style "margin-top" "12px"
                                ]
                         )
                         [ text t.backToMenu ]
@@ -3452,6 +3550,13 @@ viewAccount ({ t, c } as userConfig) model =
             Just me ->
                 [ T.h2 c t.accountTitle
                 , viewProfileSummary userConfig me
+
+                -- Game Center's own page: only the iPhone app from version 1.2 on
+                , if Maybe.map .gameCenter model.native == Just True then
+                    button (Button.secondary userConfig ++ [ onClick ShowAchievements, Dom.idToAttribute (Dom.id "show-achievements") ]) [ text ("🏆 " ++ t.achievements) ]
+
+                  else
+                    text ""
                 , case form.renaming of
                     Just newName ->
                         div [ style "display" "flex", style "flex-direction" "column", style "gap" "10px" ]

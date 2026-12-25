@@ -72,7 +72,47 @@ final class SmokeTests: XCTestCase {
         if cancel.exists { cancel.tap() }
     }
 
+    /// Two people on one phone take turns (O could never play), and a double tap does not zoom the page (Charles,
+    /// 25/12/2026). The board's width is the same before and after two quick taps.
+    func test4SharedPhoneAndNoZoom() throws {
+        app.launch()
+        _ = try guestChip()
+        try openSharedPhoneGame()
+        let cells = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'cell '"))
+        for move in 1...4 {
+            let before = cells.count
+            XCTAssertGreaterThan(before, 0, "nobody can play move \(move)")
+            cells.firstMatch.tap()
+            XCTAssertTrue(waitUntil(5) { cells.count != before && cells.count > 0 }, "move \(move) was not taken")
+        }
+        let title = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'avec un ami' OR label CONTAINS[c] 'with a friend' OR label CONTAINS[c] 'with friend'")).firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 5), "no title over the board")
+        let width = title.frame.width
+        title.doubleTap()
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(title.frame.width, width, accuracy: 1, "a double tap zoomed the page")
+    }
+
+    /// The site can't be reached (run.sh points its name at this machine once the other tests have opened the app):
+    /// the game still opens, from what the site's service worker kept, and two people play on the phone.
+    /// Skipped unless run.sh says so (-only-testing).
+    func testOfflineGameOpens() throws {
+        app.launch()
+        try openSharedPhoneGame()
+        let cells = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'cell '"))
+        XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 10), "no board without internet")
+        cells.firstMatch.tap()
+        XCTAssertTrue(waitUntil(5) { cells.count > 0 && cells.count < 81 }, "the move was not taken")
+    }
+
     // MARK: - Helpers
+
+    func openSharedPhoneGame() throws {
+        let button = app.buttons.matching(NSPredicate(format: "label == 'Jouer hors ligne avec un ami' OR label == 'Play offline with a friend'")).firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 30), "no « Play offline with a friend » button on the home screen")
+        button.tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'cell '")).firstMatch.waitForExistence(timeout: 10), "no board")
+    }
 
     /// The profile chip at the top of the home screen ("🌱 laura89 1500?"), shown once the server has answered:
     /// its whole label, spaces removed. Nothing is played between two reads, so a different label is a different guest.

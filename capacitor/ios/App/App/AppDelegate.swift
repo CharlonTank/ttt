@@ -1,6 +1,7 @@
 import UIKit
 import Capacitor
 import AuthenticationServices
+import GameKit
 
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -65,6 +66,7 @@ class MorpionBridgeViewController: CAPBridgeViewController {
 
     override open func capacitorDidLoad() {
         bridge?.registerPluginInstance(AppleSignInPlugin())
+        bridge?.registerPluginInstance(GameCenterPlugin())
     }
 
     /// The iPhone test (capacitor/tests/iphone/SmokeTests.swift, test3) launches the app with -MorpionFakeShake: a
@@ -149,6 +151,82 @@ public class AppleSignInPlugin: CAPPlugin, CAPBridgedPlugin, ASAuthorizationCont
             call.reject("canceled", "canceled")
         } else {
             call.reject(error.localizedDescription, "failed")
+        }
+    }
+}
+
+/// Game Center, as in Tamalou: the player's sign-in, the achievements (src/Achievements.elm says what was earned) and
+/// Game Center's own page of them. Nothing of GameKit runs before the page asks, which it does once the player has
+/// earned something, or taps « Mes succès » in their profile (elm-pkg-js/native.js).
+/// From the page: authenticate → { player } (gamePlayerID, "" when nobody is signed in); report({ items: [{ id,
+/// percent }] }); show.
+@objc(GameCenterPlugin)
+public class GameCenterPlugin: CAPPlugin, CAPBridgedPlugin {
+    public let identifier = "GameCenterPlugin"
+    public let jsName = "GameCenter"
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "authenticate", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "report", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "show", returnType: CAPPluginReturnPromise),
+    ]
+    private var waiting: [CAPPluginCall] = []
+    private var asked = false
+
+    @objc func authenticate(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            let me = GKLocalPlayer.local
+            if me.isAuthenticated {
+                call.resolve(["player": me.gamePlayerID])
+                return
+            }
+            // GameKit keeps the handler for the whole life of the app: set once, it answers again when the player
+            // signs in later, in the sheet or in the iPhone's settings
+            if self.asked {
+                call.resolve(["player": ""])
+                return
+            }
+            self.asked = true
+            self.waiting.append(call)
+            me.authenticateHandler = { [weak self] sheet, error in
+                guard let self = self else { return }
+                if let sheet = sheet {
+                    self.bridge?.viewController?.present(sheet, animated: true)
+                    return
+                }
+                if let error = error { CAPLog.print("[GameCenter]", error.localizedDescription) }
+                let player = GKLocalPlayer.local.isAuthenticated ? GKLocalPlayer.local.gamePlayerID : ""
+                self.waiting.forEach { $0.resolve(["player": player]) }
+                self.waiting = []
+            }
+        }
+    }
+
+    @objc func report(_ call: CAPPluginCall) {
+        let items = (call.getArray("items") ?? []).compactMap { $0 as? JSObject }
+        let achievements: [GKAchievement] = items.compactMap { item in
+            guard let id = item["id"] as? String, let percent = item["percent"] as? NSNumber else { return nil }
+            let achievement = GKAchievement(identifier: id)
+            achievement.percentComplete = percent.doubleValue
+            achievement.showsCompletionBanner = true
+            return achievement
+        }
+        GKAchievement.report(achievements) { error in
+            if let error = error {
+                call.reject(error.localizedDescription, "failed")
+            } else {
+                call.resolve()
+            }
+        }
+    }
+
+    @objc func show(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard GKLocalPlayer.local.isAuthenticated else {
+                call.reject("nobody is signed in to Game Center", "signedOut")
+                return
+            }
+            GKAccessPoint.shared.trigger(state: .achievements) {}
+            call.resolve()
         }
     }
 }

@@ -280,6 +280,7 @@ type alias NativeInfo =
     , askedAt : Int
     , app : NativeApp
     , apple : Bool
+    , gameCenter : Bool
     }
 
 
@@ -680,6 +681,7 @@ type FrontendMsg
     | AskDeleteAccount Bool
     | DeleteAccountSubmitted
     | SignInWithApple AppleOp
+    | ShowAchievements
     | SetPasswordSubmitted
     | StartRename
     | UpdateRename String

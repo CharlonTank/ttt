@@ -1,6 +1,7 @@
 module Tests exposing (suite)
 
 import Accounts
+import Achievements
 import Admins
 import AppVersions
 import Backend
@@ -16,6 +17,7 @@ import Expect
 import Frontend
 import GameLogic
 import I18n exposing (Language(..))
+import Id
 import Ladder
 import Names
 import Push
@@ -41,6 +43,7 @@ suite =
         , describe "Feedback and admins" feedbackTests
         , describe "Sign in with Apple" appleTests
         , describe "App updates" updateTests
+        , describe "Game Center" achievementTests
         , describe "End to end" (List.map Effect.Test.toTest endToEndTests)
         ]
 
@@ -1230,6 +1233,102 @@ updateTests =
                 |> Expect.equal ( Nothing, Nothing )
     ]
 
+
+
+{-| A game that ended on this phone, seen by its X, with these small boards won by each side.
+-}
+endedOnline : GameResult -> EndReason -> List (Maybe PlayerSide) -> FrontendGame
+endedOnline result reason winners =
+    let
+        seat =
+            { name = "Ana", rating = Rating.initial, ref = "a" }
+    in
+    OnlineGame
+        { id = Id.Id "1"
+        , me = seat
+        , opponent = seat
+        , boards = List.map (\winner -> { cells = List.repeat 9 Empty, winner = winner }) winners
+        , currentPlayer = X
+        , selfSide = X
+        , activeBoard = Nothing
+        , lastMove = Nothing
+        , moveHistory = []
+        , currentMoveIndex = -1
+        , winner = Nothing
+        , gameResult = Nothing
+        , turnDeadline = Time.millisToPosix 0
+        , serverNow = Time.millisToPosix 0
+        , opponentAway = False
+        , ending = Just { result = result, reason = reason, ratingBefore = Rating.initial, ratingAfter = Rating.initial }
+        , rated = True
+        }
+
+
+achievementTests : List Test
+achievementTests =
+    let
+        ids =
+            List.map Tuple.first
+
+        me games wins value deviation =
+            { name = "Ana"
+            , rating = { value = value, deviation = deviation, volatility = 0.06 }
+            , games = games
+            , wins = wins
+            , draws = 0
+            , losses = 0
+            , signedIn = True
+            , rank = Nothing
+            , blocked = []
+            , admin = False
+            , apple = False
+            , hasPassword = True
+            }
+
+        x =
+            Just X
+
+        o =
+            Just O
+
+        open =
+            Nothing
+    in
+    [ test "a newcomer has nothing" <|
+        \_ -> Achievements.fromProfile (me 0 0 1500 350) |> Expect.equal []
+    , test "the wins count towards 10, 50 and 100" <|
+        \_ ->
+            Achievements.fromProfile (me 40 25 1500 80)
+                |> Expect.equal [ ( "first_game", 100 ), ( "first_win", 100 ), ( "wins_10", 100 ), ( "wins_50", 50 ), ( "wins_100", 25 ) ]
+    , test "a tier gives the ones below it, and none while the rating is a guess" <|
+        \_ ->
+            ( Achievements.fromProfile (me 40 25 1900 80) |> ids |> List.filter (String.startsWith "tier_")
+            , Achievements.fromProfile (me 2 2 1900 300) |> ids |> List.filter (String.startsWith "tier_")
+            )
+                |> Expect.equal ( [ "tier_gold", "tier_platinum", "tier_diamond" ], [] )
+    , test "won without giving up a board, won from behind, won on time" <|
+        \_ ->
+            ( Achievements.fromGame (endedOnline Won ByBoard [ x, x, x, open, open, open, open, open, open ]) |> ids
+            , Achievements.fromGame (endedOnline Won ByBoard [ x, x, x, o, o, open, o, o, open ]) |> ids
+            , Achievements.fromGame (endedOnline Won ByTimeout [ open, open, open, open, open, open, open, open, open ]) |> ids
+            )
+                |> Expect.equal ( [ "first_game", "first_win", "clean_win" ], [ "first_game", "first_win", "comeback" ], [ "first_game", "first_win" ] )
+    , test "a lost game counts as played, an aborted one as nothing" <|
+        \_ ->
+            ( Achievements.fromGame (endedOnline Lost ByBoard [ o, o, o ]) |> ids
+            , Achievements.fromGame (endedOnline Draw ByAbort []) |> ids
+            )
+                |> Expect.equal ( [ "first_game" ], [] )
+    , test "every achievement given is one Game Center knows" <|
+        \_ ->
+            [ Achievements.fromProfile (me 200 150 2100 60)
+            , Achievements.fromGame (endedOnline Won ByBoard [ x, x, x ])
+            , Achievements.fromGame (endedOnline Won ByBoard [ x, x, x, o, o, o, o ])
+            ]
+                |> List.concatMap ids
+                |> List.filter (\id -> not (List.member id Achievements.all))
+                |> Expect.equal []
+    ]
 
 
 appleTests : List Test

@@ -62,11 +62,108 @@ exports.init = async function (app) {
     return installed;
   }
 
-  // Sign in with Apple: the iPhone app's own plugin (capacitor/ios/App/App/AppDelegate.swift), in builds from 4 on
-  const hasApple = () =>
-    cap.getPlatform() === 'ios' &&
-    ((typeof cap.isPluginAvailable === 'function' && cap.isPluginAvailable('AppleSignIn')) ||
-      (Array.isArray(cap.PluginHeaders) && cap.PluginHeaders.some((h) => h && h.name === 'AppleSignIn')));
+  // A plugin this build of the app has (older builds load this same page)
+  const has = (name) =>
+    isNative &&
+    ((typeof cap.isPluginAvailable === 'function' && cap.isPluginAvailable(name)) ||
+      (Array.isArray(cap.PluginHeaders) && cap.PluginHeaders.some((h) => h && h.name === name)));
+
+  // Sign in with Apple and Game Center: the iPhone app's own plugins (capacitor/ios/App/App/AppDelegate.swift), the
+  // first in builds from 4 on, the second from version 1.2 on
+  const hasApple = () => has('AppleSignIn') && cap.getPlatform() === 'ios';
+  const hasGameCenter = () => has('GameCenter') && cap.getPlatform() === 'ios';
+
+  // The screen stays on while a game is on it: the app's plugin, else the browser's own wake lock, which the browser
+  // drops when the page is hidden (asked again when it comes back)
+  let awake = false;
+  let wakeLock = null;
+  async function keepAwake(on) {
+    awake = on;
+    if (has('KeepAwake')) {
+      cap.nativePromise('KeepAwake', on ? 'keepAwake' : 'allowSleep').catch(() => {});
+      return;
+    }
+    if (!navigator.wakeLock) return;
+    try {
+      if (on && !wakeLock && document.visibilityState === 'visible') {
+        const lock = await navigator.wakeLock.request('screen');
+        lock.addEventListener('release', () => wakeLock === lock && (wakeLock = null));
+        if (awake) wakeLock = lock;
+        else lock.release();
+      } else if (!on && wakeLock) {
+        const lock = wakeLock;
+        wakeLock = null;
+        await lock.release();
+      }
+    } catch (e) {
+      // Low battery mode, or a browser that refuses: the screen follows the phone's setting
+    }
+  }
+  document.addEventListener('visibilitychange', () => awake && document.visibilityState === 'visible' && keepAwake(true));
+  if (has('KeepAwake')) cap.nativePromise('KeepAwake', 'allowSleep').catch(() => {});
+
+  // The store's own rating request, 2.5 s after a win (the ending has played), once per version of the app. Never in
+  // the friends' builds: they can't rate.
+  async function review() {
+    if (!has('InAppReview')) return;
+    const { version, channel } = await installedApp();
+    if (!version || channel === 'adhoc' || localStorage.getItem('reviewAsked') === version) return;
+    setTimeout(() => {
+      if (document.visibilityState !== 'visible') return;
+      cap.nativePromise('InAppReview', 'requestReview').then(
+        () => localStorage.setItem('reviewAsked', version),
+        (e) => console.log('[native] review', e),
+      );
+    }, 2500);
+  }
+
+  // Game Center (src/Achievements.elm says what was earned): the best of each stays on the device, and leaves for Game
+  // Center when it does not have it yet. The first one signs the player in; from then on, every launch does.
+  const read = (key) => {
+    try {
+      return JSON.parse(localStorage.getItem(key) || '{}') || {};
+    } catch (e) {
+      return {};
+    }
+  };
+  let reporting = null;
+  async function report() {
+    if (!hasGameCenter()) return;
+    if (reporting) return reporting;
+    reporting = (async () => {
+      const who = await cap.nativePromise('GameCenter', 'authenticate');
+      if (!who || !who.player) return;
+      localStorage.setItem('gcSeen', '1');
+      const key = 'gcReported:' + who.player;
+      const earned = read('gcEarned');
+      const sent = read(key);
+      const items = Object.keys(earned)
+        .filter((id) => earned[id] > (sent[id] || 0))
+        .map((id) => ({ id: 'morpion.' + id, percent: earned[id] }));
+      if (!items.length) return;
+      await cap.nativePromise('GameCenter', 'report', { items });
+      for (const { id, percent } of items) sent[id.slice('morpion.'.length)] = percent;
+      localStorage.setItem(key, JSON.stringify(sent));
+    })()
+      .catch((e) => console.log('[native] game center', String((e && e.message) || e)))
+      .finally(() => (reporting = null));
+    return reporting;
+  }
+  async function achievements(list) {
+    const earned = read('gcEarned');
+    let news = false;
+    for (const { id, percent } of list || []) {
+      if (percent > (earned[id] || 0)) {
+        earned[id] = percent;
+        news = true;
+      }
+    }
+    if (!news) return;
+    localStorage.setItem('gcEarned', JSON.stringify(earned));
+    if (reporting) await reporting;
+    report();
+  }
+  if (hasGameCenter() && localStorage.getItem('gcSeen')) report();
 
   async function status(push) {
     send({
@@ -77,6 +174,7 @@ exports.init = async function (app) {
       askedAt: num('pushAskedAt'),
       app: await installedApp(),
       apple: hasApple(),
+      gameCenter: hasGameCenter(),
     });
     if (push === 'granted') {
       listen();
@@ -311,6 +409,10 @@ exports.init = async function (app) {
       share(msg);
       return;
     }
+    if (msg.kind === 'keepAwake') {
+      keepAwake(!!msg.on);
+      return;
+    }
     if (!isNative) {
       if (msg.kind === 'status') send({ kind: 'web' });
       return;
@@ -341,6 +443,15 @@ exports.init = async function (app) {
         break;
       case 'diag':
         send({ kind: 'diag', text: shake.diag() });
+        break;
+      case 'review':
+        review();
+        break;
+      case 'achievements':
+        achievements(msg.earned);
+        break;
+      case 'showAchievements':
+        if (hasGameCenter()) report().then(() => cap.nativePromise('GameCenter', 'show').catch((e) => console.log('[native] game center', e)));
         break;
       case 'appleSignIn': {
         // Apple's sheet; the identity token goes to the server, which has the relay check it
