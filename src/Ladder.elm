@@ -53,6 +53,7 @@ import GameLogic
 import History
 import Id exposing (GameId, Id(..))
 import List.Extra
+import Levels
 import Names
 import Random exposing (Generator)
 import Rating exposing (Rating)
@@ -152,6 +153,8 @@ newProfile name now =
     , draws = 0
     , losses = 0
     , lastSeen = now
+    , xp = 0
+    , xpDay = 0
     }
 
 
@@ -271,6 +274,7 @@ myProfile sessionId model =
     , wins = profile.wins
     , draws = profile.draws
     , losses = profile.losses
+    , xp = profile.xp
     , signedIn = SeqDict.member sessionId model.signedIn
     , rank =
         leaderboardEntries model
@@ -767,6 +771,8 @@ botGenerator name now =
                     , wins = wins
                     , draws = draws
                     , losses = max 0 (games - wins - draws)
+                    , xp = games * Levels.pastGame
+                    , xpDay = 0
                     , lastSeen = Effect.Time.millisToPosix (Effect.Time.posixToMillis now - round (daysAgo * 24 * 3600 * 1000))
                     }
               , persona = persona
@@ -1027,8 +1033,18 @@ toFrontendGame key game =
         game.ending
             |> Maybe.map
                 (\ending ->
+                    let
+                        xp =
+                            if side == X then
+                                ending.xXp
+
+                            else
+                                ending.oXp
+                    in
                     { result = resultFor side ending.winner
                     , reason = ending.reason
+                    , xpGained = xp.gained
+                    , xpTotal = xp.total
                     , ratingBefore = mine.ratingBefore
                     , ratingAfter =
                         if side == X then
@@ -1276,6 +1292,37 @@ finish game winner reason model =
             else
                 ( game.x.ratingBefore, game.o.ratingBefore )
 
+        -- Everyone who played to the end gains some: not a player who left or let their clock run out
+        withXp side profile =
+            let
+                result =
+                    resultFor side winner
+            in
+            if reason == ByAbort || (reason /= ByBoard && result == Lost) then
+                profile
+
+            else
+                { profile
+                    | xp =
+                        profile.xp
+                            + Levels.gain
+                                { result = result
+                                , smallBoards = List.Extra.count (\board -> board.winner == Just side) game.play.boards
+                                , firstToday = profile.xpDay /= today
+                                }
+                    , xpDay = today
+                }
+
+        today =
+            Levels.day (nowMs model)
+
+        xpGain key =
+            let
+                total =
+                    (profileOf key model2).xp
+            in
+            { gained = total - (profileOf key model).xp, total = total }
+
         record side after profile =
             if not rated then
                 { profile | lastSeen = model.now }
@@ -1312,26 +1359,26 @@ finish game winner reason model =
                 }
 
         ended =
-            { game | ending = Just { winner = winner, reason = reason, xAfter = xAfter, oAfter = oAfter, at = model.now } }
+            { game | ending = Just { winner = winner, reason = reason, xAfter = xAfter, oAfter = oAfter, at = model.now, xXp = xpGain game.x.player, oXp = xpGain game.o.player } }
 
         model2 =
             model
-                |> setProfile game.x.player (record X xAfter (profileOf game.x.player model))
-                |> setProfile game.o.player (record O oAfter (profileOf game.o.player model))
-                |> (\m ->
-                        { m
-                            | games = SeqDict.remove game.id m.games
-                            , finishedGames = SeqDict.insert game.id ended m.finishedGames
-                            , history = History.keep ended m.history
-                        }
-                   )
+                |> setProfile game.x.player (record X xAfter (profileOf game.x.player model) |> withXp X)
+                |> setProfile game.o.player (record O oAfter (profileOf game.o.player model) |> withXp O)
+
+        model3 =
+            { model2
+                | games = SeqDict.remove game.id model2.games
+                , finishedGames = SeqDict.insert game.id ended model2.finishedGames
+                , history = History.keep ended model2.history
+            }
     in
-    ( model2
+    ( model3
     , Command.batch
-        [ sendGameTo game.x.player ended model2
-        , sendGameTo game.o.player ended model2
-        , notifyProfile game.x.player model2
-        , notifyProfile game.o.player model2
+        [ sendGameTo game.x.player ended model3
+        , sendGameTo game.o.player ended model3
+        , notifyProfile game.x.player model3
+        , notifyProfile game.o.player model3
         ]
     )
 

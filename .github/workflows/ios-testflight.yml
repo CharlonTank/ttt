@@ -148,6 +148,7 @@ jobs:
           codesign --verify --deep --strict "$APP"
           codesign -dvv "$APP" 2>&1 | grep -e '^Authority=' -e '^TeamIdentifier=' -e '^Identifier='
           codesign -d --entitlements :- "$APP" 2>/dev/null | grep -A1 aps-environment
+          codesign -d --entitlements :- "$APP" 2>/dev/null | grep -q com.apple.developer.game-center
           /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' -c 'Print :CFBundleVersion' "$APP/Info.plist"
 
       - uses: actions/upload-artifact@v4

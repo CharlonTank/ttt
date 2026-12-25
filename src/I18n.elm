@@ -105,6 +105,7 @@ type alias Translation =
     , appleLink : String
     , appleLinked : String
     , appleHaveAccount : String
+    , achievements : String
     , appleLoginHint : String
     , setPasswordHint : String
     , setPasswordButton : String
@@ -127,9 +128,12 @@ type alias Translation =
     , at : String
     , provisionalNote : String
     , gamesPlayed : String
+    , gamePlayed : String
     , winsShort : String
     , drawsShort : String
     , lossesShort : String
+    , level : String
+    , levelUp : String
     , inLeaderboard : String
     , leaderboardHowTo : String
     , reportPlayer : String
@@ -287,6 +291,7 @@ translations lang =
             , appleLink = "Relier à mon identifiant Apple"
             , appleLinked = "Relié à ton identifiant Apple"
             , appleHaveAccount = "J'ai déjà un compte"
+            , achievements = "Mes succès"
             , appleLoginHint = "Connecte-toi à ton compte : ton identifiant Apple passe dessus, et ce profil vide disparaît."
             , setPasswordHint = "Choisis un mot de passe pour te connecter aussi sur le site et sur Android."
             , setPasswordButton = "Choisir ce mot de passe"
@@ -309,9 +314,12 @@ translations lang =
             , at = "à"
             , provisionalNote = "Le « ? » part après une dizaine de parties"
             , gamesPlayed = "parties"
+            , gamePlayed = "partie"
             , winsShort = "V"
             , drawsShort = "N"
             , lossesShort = "D"
+            , level = "Niveau"
+            , levelUp = "Niveau gagné !"
             , inLeaderboard = "au classement"
             , leaderboardHowTo = "Joue 5 parties en ligne pour entrer au classement"
             , reportPlayer = "Signaler"
@@ -465,6 +473,7 @@ translations lang =
             , appleLink = "Link my Apple ID"
             , appleLinked = "Linked to your Apple ID"
             , appleHaveAccount = "I already have an account"
+            , achievements = "My achievements"
             , appleLoginHint = "Log in to your account: your Apple ID moves to it, and this empty profile goes away."
             , setPasswordHint = "Choose a password to sign in on the website and on Android too."
             , setPasswordButton = "Choose this password"
@@ -487,9 +496,12 @@ translations lang =
             , at = "at"
             , provisionalNote = "The “?” goes away after about ten games"
             , gamesPlayed = "games"
+            , gamePlayed = "game"
             , winsShort = "W"
             , drawsShort = "D"
             , lossesShort = "L"
+            , level = "Level"
+            , levelUp = "Level up!"
             , inLeaderboard = "on the leaderboard"
             , leaderboardHowTo = "Play 5 online games to enter the leaderboard"
             , reportPlayer = "Report"

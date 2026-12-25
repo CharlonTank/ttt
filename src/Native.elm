@@ -1,12 +1,12 @@
-port module Native exposing (appleSignIn, askPermission, haptic, notNow, requestDiag, requestStatus, share, subscription)
+port module Native exposing (achievements, appleSignIn, askPermission, askReview, haptic, keepAwake, notNow, requestDiag, requestStatus, share, showAchievements, subscription)
 
 {-| The iPhone and Android app (Capacitor, capacitor/) loads this site in a web
 view and adds `window.Capacitor`. elm-pkg-js/native.js talks to its plugins:
 notifications (permission, APNs token, a tapped notification) and haptics, the
 installed app's version, the phone being shaken (with a picture of the
-screen, for the feedback window), and Sign in with Apple (the iPhone app's own
-plugin, capacitor/ios/App/App/AppDelegate.swift). In a plain browser it answers NativeWeb and
-ignores everything else.
+screen, for the feedback window), Sign in with Apple and Game Center (the iPhone app's own
+plugins, capacitor/ios/App/App/AppDelegate.swift), the store's rating request and the screen kept on. In a plain
+browser it answers NativeWeb, keeps the screen on, and ignores everything else.
 -}
 
 import Effect.Command as Command exposing (Command, FrontendOnly)
@@ -58,6 +58,33 @@ requestDiag =
 haptic : String -> Command FrontendOnly toMsg msg
 haptic style =
     out "haptic" [ ( "style", E.string style ) ]
+
+
+{-| The screen stays on while a game is on it (the opponent may think for a while), in the browser too. -}
+keepAwake : Bool -> Command FrontendOnly toMsg msg
+keepAwake on =
+    out "keepAwake" [ ( "on", E.bool on ) ]
+
+
+{-| The store's own rating request, after a win: at most once per version of the app, and the store decides whether
+anything shows (Apple: three times a year).
+-}
+askReview : Command FrontendOnly toMsg msg
+askReview =
+    out "review" []
+
+
+{-| What was earned, and how far (0 to 100), for Game Center: see Achievements. -}
+achievements : List ( String, Int ) -> Command FrontendOnly toMsg msg
+achievements earned =
+    out "achievements"
+        [ ( "earned", E.list (\( id, percent ) -> E.object [ ( "id", E.string id ), ( "percent", E.int percent ) ]) earned ) ]
+
+
+{-| Game Center's own page of the achievements. -}
+showAchievements : Command FrontendOnly toMsg msg
+showAchievements =
+    out "showAchievements" []
 
 
 {-| The share sheet (the app's, or the browser's); without one the link is
@@ -116,13 +143,14 @@ decoder =
                         D.succeed NativeWeb
 
                     "native" ->
-                        D.map6 NativeInfo
+                        D.map7 NativeInfo
                             (D.field "platform" D.string)
                             (D.field "push" (D.map permission D.string))
                             (D.field "notNow" D.int)
                             (D.field "askedAt" D.int)
                             (D.oneOf [ D.field "app" appDecoder, D.succeed { version = "", build = 0, channel = "store" } ])
                             (D.oneOf [ D.field "apple" D.bool, D.succeed False ])
+                            (D.oneOf [ D.field "gameCenter" D.bool, D.succeed False ])
                             |> D.map NativeStatus
 
                     "apple" ->

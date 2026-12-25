@@ -1,0 +1,242 @@
+{
+ "about": "Game Center achievements of the iPhone app: earned in src/Achievements.elm, put on App Store Connect by scripts/game_center.py. An id never changes, nor its points once live.",
+ "achievements": [
+  {
+   "id": "morpion.first_game",
+   "points": 10,
+   "kind": "once",
+   "image": "first_game.png",
+   "texts": {
+    "fr-FR": {
+     "title": "Premier pas",
+     "before": "Termine une partie, contre un bot, un ami ou en ligne.",
+     "after": "Tu as terminé ta première partie."
+    },
+    "en-US": {
+     "title": "First Steps",
+     "before": "Finish a game, against a bot, a friend or online.",
+     "after": "You finished your first game."
+    }
+   }
+  },
+  {
+   "id": "morpion.first_win",
+   "points": 20,
+   "kind": "once",
+   "image": "first_win.png",
+   "texts": {
+    "fr-FR": {
+     "title": "Première victoire",
+     "before": "Gagne une partie en ligne.",
+     "after": "Tu as gagné ta première partie en ligne."
+    },
+    "en-US": {
+     "title": "First Win",
+     "before": "Win an online game.",
+     "after": "You won your first online game."
+    }
+   }
+  },
+  {
+   "id": "morpion.wins_10",
+   "points": 40,
+   "kind": "progress",
+   "goal": 10,
+   "image": "wins_10.png",
+   "texts": {
+    "fr-FR": {
+     "title": "Dix victoires",
+     "before": "Gagne 10 parties classées.",
+     "after": "Tu as gagné 10 parties classées."
+    },
+    "en-US": {
+     "title": "Ten Wins",
+     "before": "Win 10 rated games.",
+     "after": "You won 10 rated games."
+    }
+   }
+  },
+  {
+   "id": "morpion.wins_50",
+   "points": 70,
+   "kind": "progress",
+   "goal": 50,
+   "image": "wins_50.png",
+   "texts": {
+    "fr-FR": {
+     "title": "Cinquante victoires",
+     "before": "Gagne 50 parties classées.",
+     "after": "Tu as gagné 50 parties classées."
+    },
+    "en-US": {
+     "title": "Fifty Wins",
+     "before": "Win 50 rated games.",
+     "after": "You won 50 rated games."
+    }
+   }
+  },
+  {
+   "id": "morpion.wins_100",
+   "points": 100,
+   "kind": "progress",
+   "goal": 100,
+   "image": "wins_100.png",
+   "texts": {
+    "fr-FR": {
+     "title": "Centenaire",
+     "before": "Gagne 100 parties classées.",
+     "after": "Tu as gagné 100 parties classées."
+    },
+    "en-US": {
+     "title": "Centurion",
+     "before": "Win 100 rated games.",
+     "after": "You won 100 rated games."
+    }
+   }
+  },
+  {
+   "id": "morpion.tier_gold",
+   "points": 40,
+   "kind": "once",
+   "image": "tier_gold.png",
+   "texts": {
+    "fr-FR": {
+     "title": "En or",
+     "before": "Atteins le rang Or.",
+     "after": "Tu as atteint le rang Or."
+    },
+    "en-US": {
+     "title": "Gold",
+     "before": "Reach the Gold tier.",
+     "after": "You reached the Gold tier."
+    }
+   }
+  },
+  {
+   "id": "morpion.tier_platinum",
+   "points": 60,
+   "kind": "once",
+   "image": "tier_platinum.png",
+   "texts": {
+    "fr-FR": {
+     "title": "Platine",
+     "before": "Atteins le rang Platine.",
+     "after": "Tu as atteint le rang Platine."
+    },
+    "en-US": {
+     "title": "Platinum",
+     "before": "Reach the Platinum tier.",
+     "after": "You reached the Platinum tier."
+    }
+   }
+  },
+  {
+   "id": "morpion.tier_diamond",
+   "points": 80,
+   "kind": "once",
+   "image": "tier_diamond.png",
+   "texts": {
+    "fr-FR": {
+     "title": "Diamant",
+     "before": "Atteins le rang Diamant.",
+     "after": "Tu as atteint le rang Diamant."
+    },
+    "en-US": {
+     "title": "Diamond",
+     "before": "Reach the Diamond tier.",
+     "after": "You reached the Diamond tier."
+    }
+   }
+  },
+  {
+   "id": "morpion.tier_master",
+   "points": 100,
+   "kind": "once",
+   "image": "tier_master.png",
+   "texts": {
+    "fr-FR": {
+     "title": "Maître",
+     "before": "Atteins le rang Maître.",
+     "after": "Tu as atteint le rang Maître."
+    },
+    "en-US": {
+     "title": "Master",
+     "before": "Reach the Master tier.",
+     "after": "You reached the Master tier."
+    }
+   }
+  },
+  {
+   "id": "morpion.bot_hard",
+   "points": 40,
+   "kind": "once",
+   "image": "bot_hard.png",
+   "texts": {
+    "fr-FR": {
+     "title": "Plus malin",
+     "before": "Bats le bot Difficile.",
+     "after": "Tu as battu le bot Difficile."
+    },
+    "en-US": {
+     "title": "Outsmarted",
+     "before": "Beat the Hard bot.",
+     "after": "You beat the Hard bot."
+    }
+   }
+  },
+  {
+   "id": "morpion.bot_elite",
+   "points": 100,
+   "kind": "once",
+   "image": "bot_elite.png",
+   "texts": {
+    "fr-FR": {
+     "title": "Élite",
+     "before": "Bats le bot Élite.",
+     "after": "Tu as battu le bot Élite."
+    },
+    "en-US": {
+     "title": "Elite",
+     "before": "Beat the Elite bot.",
+     "after": "You beat the Elite bot."
+    }
+   }
+  },
+  {
+   "id": "morpion.clean_win",
+   "points": 60,
+   "kind": "once",
+   "image": "clean_win.png",
+   "texts": {
+    "fr-FR": {
+     "title": "Sans faute",
+     "before": "Gagne en ligne sans perdre un seul petit plateau.",
+     "after": "Tu as gagné sans perdre un seul petit plateau."
+    },
+    "en-US": {
+     "title": "Flawless",
+     "before": "Win online without losing a single small board.",
+     "after": "You won without losing a single small board."
+    }
+   }
+  },
+  {
+   "id": "morpion.comeback",
+   "points": 60,
+   "kind": "once",
+   "image": "comeback.png",
+   "texts": {
+    "fr-FR": {
+     "title": "Renversant",
+     "before": "Gagne en ligne avec moins de petits plateaux que l'adversaire.",
+     "after": "Tu as gagné avec moins de petits plateaux que l'adversaire."
+    },
+    "en-US": {
+     "title": "Comeback",
+     "before": "Win online with fewer small boards than your opponent.",
+     "after": "You won with fewer small boards than your opponent."
+    }
+   }
+  }
+ ]
+}

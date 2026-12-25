@@ -24,7 +24,8 @@
     }
   },
   "ios": {
-    "contentInset": "never"
+    "contentInset": "never",
+    "limitsNavigationsToAppBoundDomains": true
   },
   "android": {
     "backgroundColor": "#f0f4f8"

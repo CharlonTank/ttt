@@ -1,6 +1,7 @@
 module Tests exposing (suite)
 
 import Accounts
+import Achievements
 import Admins
 import AppVersions
 import Backend
@@ -20,6 +21,7 @@ import History.View as HistoryView
 import I18n exposing (Language(..))
 import Id exposing (Id(..))
 import Ladder
+import Levels
 import Names
 import Push
 import Rating
@@ -48,6 +50,8 @@ suite =
         , describe "Sign in with Apple" appleTests
         , describe "App updates" updateTests
         , describe "My games and replay" historyTests
+        , describe "Game Center" achievementTests
+        , describe "Experience and levels" levelTests
         , describe "End to end" (List.map Effect.Test.toTest endToEndTests)
         ]
 
@@ -672,7 +676,7 @@ pushTests =
         \_ ->
             let
                 settled =
-                    { name = "a", rating = { value = 1500, deviation = 60, volatility = 0.06 }, games = 30, wins = 15, draws = 0, losses = 15, lastSeen = Effect.Time.millisToPosix 0 }
+                    { name = "a", rating = { value = 1500, deviation = 60, volatility = 0.06 }, games = 30, wins = 15, draws = 0, losses = 15, lastSeen = Effect.Time.millisToPosix 0, xp = 0, xpDay = 0 }
 
                 newcomer =
                     { settled | rating = Rating.initial, games = 2 }
@@ -792,6 +796,8 @@ accountTests =
                         , draws = 0
                         , losses = 0
                         , lastSeen = Effect.Time.millisToPosix 0
+                        , xp = 0
+                        , xpDay = 0
                         }
                     , password = LegacySha256 (Crypto.Hash.sha256 "oldpass")
                     , legacyEmail = Just "old@example.com"
@@ -865,6 +871,26 @@ checkMe check model =
 
         Nothing ->
             Err "no profile yet"
+
+
+{-| Looking back at a finished game takes the moves off one by one (it used to empty the board).
+-}
+marksOnBoard : Int -> FrontendModel -> Result String ()
+marksOnBoard wanted model =
+    case model.frontendGame of
+        Just (OfflineGame game) ->
+            let
+                marks =
+                    List.concatMap .cells game.boards |> List.filter ((/=) Empty) |> List.length
+            in
+            if marks == wanted then
+                Ok ()
+
+            else
+                Err (String.fromInt marks ++ " marks on the board, " ++ String.fromInt wanted ++ " expected")
+
+        _ ->
+            Err "no game on the phone"
 
 
 endToEndTests : List (Effect.Test.EndToEndTest ToBackend FrontendMsg FrontendModel ToFrontend BackendMsg BackendModel)
@@ -998,6 +1024,13 @@ endToEndTests =
                                     _ ->
                                         Err "no game on the phone"
                             )
+                       , client.click 100 (Dom.id "undo-button")
+                       , client.checkModel 100 (marksOnBoard (List.length (Tuple.first friendGame) - 1))
+                       , client.click 100 (Dom.id "undo-button")
+                       , client.checkModel 100 (marksOnBoard (List.length (Tuple.first friendGame) - 2))
+                       , client.click 100 (Dom.id "redo-button")
+                       , client.click 100 (Dom.id "redo-button")
+                       , client.checkModel 100 (marksOnBoard (List.length (Tuple.first friendGame)))
                        , client.click 100 (Dom.id "friend-play-again")
                        , client.checkModel 100
                             (\model ->
@@ -1395,6 +1428,182 @@ updateTests =
                 |> Expect.equal ( Nothing, Nothing )
     ]
 
+
+
+{-| A game that ended on this phone, seen by its X, with these small boards won by each side.
+-}
+endedOnline : GameResult -> EndReason -> List (Maybe PlayerSide) -> FrontendGame
+endedOnline result reason winners =
+    let
+        seat =
+            { name = "Ana", rating = Rating.initial, ref = "a" }
+    in
+    OnlineGame
+        { id = Id (UUID.forName "game" UUID.dnsNamespace)
+        , me = seat
+        , opponent = seat
+        , boards = List.map (\winner -> { cells = List.repeat 9 Empty, winner = winner }) winners
+        , currentPlayer = X
+        , selfSide = X
+        , activeBoard = Nothing
+        , lastMove = Nothing
+        , moveHistory = []
+        , currentMoveIndex = -1
+        , winner = Nothing
+        , gameResult = Nothing
+        , turnDeadline = Time.millisToPosix 0
+        , serverNow = Time.millisToPosix 0
+        , opponentAway = False
+        , ending = Just { result = result, reason = reason, ratingBefore = Rating.initial, ratingAfter = Rating.initial, xpGained = 0, xpTotal = 0 }
+        , rated = True
+        }
+
+
+achievementTests : List Test
+achievementTests =
+    let
+        ids =
+            List.map Tuple.first
+
+        me games wins value deviation =
+            { name = "Ana"
+            , rating = { value = value, deviation = deviation, volatility = 0.06 }
+            , games = games
+            , wins = wins
+            , draws = 0
+            , losses = 0
+            , xp = 0
+            , signedIn = True
+            , rank = Nothing
+            , blocked = []
+            , admin = False
+            , apple = False
+            , hasPassword = True
+            }
+
+        x =
+            Just X
+
+        o =
+            Just O
+
+        open =
+            Nothing
+    in
+    [ test "a newcomer has nothing" <|
+        \_ -> Achievements.fromProfile (me 0 0 1500 350) |> Expect.equal []
+    , test "the wins count towards 10, 50 and 100" <|
+        \_ ->
+            Achievements.fromProfile (me 40 25 1500 80)
+                |> Expect.equal [ ( "first_game", 100 ), ( "first_win", 100 ), ( "wins_10", 100 ), ( "wins_50", 50 ), ( "wins_100", 25 ) ]
+    , test "a tier gives the ones below it, and none while the rating is a guess" <|
+        \_ ->
+            ( Achievements.fromProfile (me 40 25 1900 80) |> ids |> List.filter (String.startsWith "tier_")
+            , Achievements.fromProfile (me 2 2 1900 300) |> ids |> List.filter (String.startsWith "tier_")
+            )
+                |> Expect.equal ( [ "tier_gold", "tier_platinum", "tier_diamond" ], [] )
+    , test "won without giving up a board, won from behind, won on time" <|
+        \_ ->
+            ( Achievements.fromGame (endedOnline Won ByBoard [ x, x, x, open, open, open, open, open, open ]) |> ids
+            , Achievements.fromGame (endedOnline Won ByBoard [ x, x, x, o, o, open, o, o, open ]) |> ids
+            , Achievements.fromGame (endedOnline Won ByTimeout [ open, open, open, open, open, open, open, open, open ]) |> ids
+            )
+                |> Expect.equal ( [ "first_game", "first_win", "clean_win" ], [ "first_game", "first_win", "comeback" ], [ "first_game", "first_win" ] )
+    , test "a lost game counts as played, an aborted one as nothing" <|
+        \_ ->
+            ( Achievements.fromGame (endedOnline Lost ByBoard [ o, o, o ]) |> ids
+            , Achievements.fromGame (endedOnline Draw ByAbort []) |> ids
+            )
+                |> Expect.equal ( [ "first_game" ], [] )
+    , test "every achievement given is one Game Center knows" <|
+        \_ ->
+            [ Achievements.fromProfile (me 200 150 2100 60)
+            , Achievements.fromGame (endedOnline Won ByBoard [ x, x, x ])
+            , Achievements.fromGame (endedOnline Won ByBoard [ x, x, x, o, o, o, o ])
+            ]
+                |> List.concatMap ids
+                |> List.filter (\id -> not (List.member id Achievements.all))
+                |> Expect.equal []
+    ]
+
+
+levelTests : List Test
+levelTests =
+    let
+        xpOf sessionId model =
+            (Ladder.myProfile sessionId model).xp
+
+        played =
+            playOut 0 twoInAGame
+
+        fourMovesIn =
+            playOut 78 twoInAGame
+    in
+    [ test "level 2 at 100, level 3 at 220" <|
+        \_ ->
+            List.map Levels.levelOf [ 0, 99, 100, 219, 220 ]
+                |> Expect.equal [ 1, 1, 2, 2, 3 ]
+    , test "how far into the level" <|
+        \_ -> Levels.progress 130 |> Expect.equal { level = 2, done = 30, needed = 120 }
+    , test "a lost game still gives some, a won one more" <|
+        \_ ->
+            ( Levels.gain { result = Lost, smallBoards = 2, firstToday = False }
+            , Levels.gain { result = Won, smallBoards = 3, firstToday = True }
+            )
+                |> Expect.equal ( 26, 74 )
+    , test "both players of a game played to its end gain, and see it in the ending" <|
+        \_ ->
+            case SeqDict.values played.finishedGames of
+                [ game ] ->
+                    let
+                        shown sessionId =
+                            (Ladder.toFrontendGame (Ladder.keyOf sessionId played) game).ending
+                                |> Maybe.map (\ending -> ( ending.xpGained >= 45, ending.xpTotal ))
+                    in
+                    ( shown s0, shown s1 )
+                        |> Expect.equal ( Just ( True, xpOf s0 played ), Just ( True, xpOf s1 played ) )
+
+                _ ->
+                    Expect.fail "one finished game expected"
+    , test "whoever leaves gains nothing, the other does" <|
+        \_ ->
+            case theGame fourMovesIn of
+                Just game ->
+                    let
+                        after =
+                            Ladder.abandon s0 game.id fourMovesIn |> drop
+                    in
+                    ( xpOf s0 after, xpOf s1 after >= 65 ) |> Expect.equal ( 0, True )
+
+                Nothing ->
+                    Expect.fail "a game expected"
+    , test "a friend's game gives some too, and the first-game bonus comes once a day" <|
+        \_ ->
+            let
+                again =
+                    played
+                        |> Ladder.createChallenge s0
+                        |> drop
+                        |> (\model -> Ladder.acceptChallenge s1 (codeOf model) model |> drop)
+                        |> playOut 0
+
+                -- Both players' gains, but for the small boards they won: 20 each, 20 between them for the result
+                gains =
+                    SeqDict.values again.finishedGames
+                        |> List.filterMap
+                            (\game ->
+                                Maybe.map
+                                    (\ending ->
+                                        ending.xXp.gained
+                                            + ending.oXp.gained
+                                            - 3
+                                            * List.length (List.filter (\board -> board.winner /= Nothing) game.play.boards)
+                                    )
+                                    game.ending
+                            )
+            in
+            List.sort gains |> Expect.equal [ 60, 110 ]
+    ]
 
 
 appleTests : List Test

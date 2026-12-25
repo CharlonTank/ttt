@@ -24,6 +24,7 @@ overlay =
 container : Theme -> List (Attribute msg)
 container c =
     [ style "background-color" c.background
+    , style "color" c.text
     , style "padding" "30px"
     , style "border-radius" "15px"
     , style "text-align" "center"
