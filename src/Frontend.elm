@@ -1992,7 +1992,17 @@ viewHome ({ t, c } as userConfig) model =
         halfButton htmlId label msg =
             button
                 (Button.secondary userConfig
-                    ++ [ style "flex" "1 1 0", style "min-width" "0", style "padding-left" "4px", style "padding-right" "4px", style "font-size" "clamp(10px, 3.3vw, 14px)", onClick msg, Dom.idToAttribute htmlId ]
+                    ++ [ style "flex" "1 1 auto"
+                       , style "padding-left" "10px"
+                       , style "padding-right" "10px"
+                       , style "white-space" "nowrap"
+                       , style "letter-spacing" "0"
+
+                       -- « Leaderboard » and « Friends (12) » side by side, on 300 px and on the narrowest phones
+                       , style "font-size" "clamp(9px, 3.1vw, 12px)"
+                       , onClick msg
+                       , Dom.idToAttribute htmlId
+                       ]
                 )
                 [ text label ]
     in
@@ -2580,9 +2590,12 @@ viewBotDifficultyMenu ({ t, c } as userConfig) model =
                     , style "margin-top" "10px"
                     ]
                     [ button
-                        [ style "flex" "1"
-                        , style "padding" "8px"
-                        , style "font-size" "0.9em"
+                        [ style "flex" "1 1 0"
+                        , style "min-width" "0"
+                        , style "padding" "8px 4px"
+                        , style "font-size" "clamp(10px, 3.2vw, 0.9em)"
+                        , style "letter-spacing" "0"
+                        , style "line-height" "1.4"
                         , style "background-color" Color.primary
                         , style "color" "white"
                         , style "border" "none"
@@ -2594,9 +2607,12 @@ viewBotDifficultyMenu ({ t, c } as userConfig) model =
                         ]
                         [ text t.humanStarts ]
                     , button
-                        [ style "flex" "1"
-                        , style "padding" "8px"
-                        , style "font-size" "0.9em"
+                        [ style "flex" "1 1 0"
+                        , style "min-width" "0"
+                        , style "padding" "8px 4px"
+                        , style "font-size" "clamp(10px, 3.2vw, 0.9em)"
+                        , style "letter-spacing" "0"
+                        , style "line-height" "1.4"
                         , style "background-color" Color.primary
                         , style "color" "white"
                         , style "border" "none"
@@ -2608,9 +2624,10 @@ viewBotDifficultyMenu ({ t, c } as userConfig) model =
                         ]
                         [ text t.botStarts ]
                     , button
-                        [ style "flex" "1"
-                        , style "padding" "8px"
+                        [ style "flex" "0 0 48px"
+                        , style "padding" "8px 4px"
                         , style "font-size" "0.9em"
+                        , style "letter-spacing" "0"
                         , style "background-color" Color.primary
                         , style "color" "white"
                         , style "border" "none"
@@ -4198,7 +4215,7 @@ viewLegalLinks { t, c } model =
                 ]
                 [ text label ]
     in
-    div [ style "display" "flex", style "justify-content" "center", style "gap" "16px", style "font-size" "0.6em" ]
+    div [ style "display" "flex", style "flex-wrap" "wrap", style "justify-content" "center", style "gap" "10px 16px", style "font-size" "0.6em" ]
         [ link "privacy-link" "/privacy.html" t.privacyLink
         , link "support-link" "/support.html" t.supportLink
         , button
