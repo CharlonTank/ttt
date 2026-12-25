@@ -226,7 +226,7 @@ init url key =
             , myGames = Nothing
             , friends = Nothing
             , friendSearch = ""
-            , playersFound = []
+            , playersFound = Nothing
             , replay = ReplayLoading
             }
 
@@ -876,7 +876,7 @@ update msg ({ localStorage } as model) =
                     update RedoMove model
 
         NavigateToFriends ->
-            ( { model | route = FriendsRoute, friendSearch = "", playersFound = [] }
+            ( { model | route = FriendsRoute, friendSearch = "", playersFound = Nothing }
             , Command.batch [ Nav.pushUrl model.key "/friends", Audio.playSound ButtonClickSound ]
             )
 
@@ -885,10 +885,11 @@ update msg ({ localStorage } as model) =
                 | friendSearch = search
                 , playersFound =
                     if String.length (String.trim search) >= 2 then
-                        model.playersFound
+                        -- Those that still match stay until the answer: never a row that no longer fits what is typed
+                        Maybe.andThen (Friends.View.stillMatching search) model.playersFound
 
                     else
-                        []
+                        Nothing
               }
             , if String.length (String.trim search) >= 2 then
                 Effect.Lamdera.sendToBackend (SearchPlayersToBackend search)
@@ -901,13 +902,15 @@ update msg ({ localStorage } as model) =
             -- My lists come back from the server; the search shows it at once
             ( { model
                 | playersFound =
-                    List.map
-                        (\row ->
-                            if row.ref == ref then
-                                { row | followed = on }
+                    Maybe.map
+                        (List.map
+                            (\row ->
+                                if row.ref == ref then
+                                    { row | followed = on }
 
-                            else
-                                row
+                                else
+                                    row
+                            )
                         )
                         model.playersFound
               }
@@ -1536,7 +1539,7 @@ updateFromBackend msg model =
 
         PlayersFoundToFrontend search rows ->
             if search == model.friendSearch then
-                ( { model | playersFound = rows }, Command.none )
+                ( { model | playersFound = Just rows }, Command.none )
 
             else
                 ( model, Command.none )

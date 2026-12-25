@@ -1080,6 +1080,11 @@ endToEndTests =
                     (\bob ->
                         [ bob.click 1500 (Dom.id "friends")
                         , bob.input 300 (Dom.id "friend-search") "ORGLU"
+                        , bob.checkView 0 (Query.hasNot [ Selector.id "nobody-found" ])
+                        , bob.input 500 (Dom.id "friend-search") "no such player"
+                        , bob.checkView 0 (Query.hasNot [ Selector.id "nobody-found" ])
+                        , bob.checkView 500 (Query.has [ Selector.id "nobody-found" ])
+                        , bob.input 100 (Dom.id "friend-search") "ORGLU"
                         , bob.click 500 (Dom.id "invite-players-found-0")
                         , bob.checkModel 500 (\model -> if model.challenge == InvitedPlayer "Zorglub7" then Ok () else Err "the inviter does not wait")
                         , ana.click 500 (Dom.id "invite-accept")
