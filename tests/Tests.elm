@@ -6,6 +6,7 @@ import Admins
 import AppVersions
 import Backend
 import Crypto.Hash
+import Curve
 import Effect.Browser.Dom as Dom
 import Effect.Command exposing (BackendOnly, Command)
 import Effect.Http exposing (Response(..))
@@ -54,6 +55,7 @@ suite =
         , describe "Game Center" achievementTests
         , describe "Experience and levels" levelTests
         , describe "Friends" friendTests
+        , describe "Player card and rating curve" playerTests
         , describe "End to end" (List.map Effect.Test.toTest endToEndTests)
         ]
 
@@ -678,7 +680,7 @@ pushTests =
         \_ ->
             let
                 settled =
-                    { name = "a", rating = { value = 1500, deviation = 60, volatility = 0.06 }, games = 30, wins = 15, draws = 0, losses = 15, lastSeen = Effect.Time.millisToPosix 0, xp = 0, xpDay = 0 }
+                    { name = "a", rating = { value = 1500, deviation = 60, volatility = 0.06 }, games = 30, wins = 15, draws = 0, losses = 15, lastSeen = Effect.Time.millisToPosix 0, xp = 0, xpDay = 0, curve = [] }
 
                 newcomer =
                     { settled | rating = Rating.initial, games = 2 }
@@ -800,6 +802,7 @@ accountTests =
                         , lastSeen = Effect.Time.millisToPosix 0
                         , xp = 0
                         , xpDay = 0
+                        , curve = []
                         }
                     , password = LegacySha256 (Crypto.Hash.sha256 "oldpass")
                     , legacyEmail = Just "old@example.com"
@@ -1085,6 +1088,10 @@ endToEndTests =
                         , bob.checkView 0 (Query.hasNot [ Selector.id "nobody-found" ])
                         , bob.checkView 500 (Query.has [ Selector.id "nobody-found" ])
                         , bob.input 100 (Dom.id "friend-search") "ORGLU"
+                        , bob.click 500 (Dom.id "friend-players-found-0")
+                        , bob.checkView 0 (Query.has [ Selector.id "player-details", Selector.text "…" ])
+                        , bob.checkView 500 (Query.find [ Selector.id "player-card" ] >> Query.has [ Selector.id "player-figures" ])
+                        , bob.click 100 (Dom.id "player-card-close")
                         , bob.click 500 (Dom.id "invite-players-found-0")
                         , bob.checkModel 500 (\model -> if model.challenge == InvitedPlayer "Zorglub7" then Ok () else Err "the inviter does not wait")
                         , ana.click 500 (Dom.id "invite-accept")
@@ -1521,6 +1528,7 @@ achievementTests =
             , draws = 0
             , losses = 0
             , xp = 0
+            , curve = []
             , signedIn = True
             , rank = Nothing
             , blocked = []
@@ -1579,6 +1587,92 @@ achievementTests =
 following : BackendModel
 following =
     playOut 0 twoInAGame |> Friends.follow s0 (Ladder.refOf (GuestKey s1)) True |> drop
+
+
+playerTests : List Test
+playerTests =
+    let
+        daySeconds =
+            24 * 3600
+
+        profile sessionId model =
+            Ladder.profileOf (Ladder.keyOf sessionId model) model
+
+        card sessionId other model =
+            Friends.details sessionId (Ladder.refOf (Ladder.keyOf other model)) model
+
+        friendly =
+            challenged |> Ladder.acceptChallenge s1 (codeOf challenged) |> drop |> playOut 0
+
+        rated seconds after =
+            Curve.add { startedAt = (seconds - 300) * 1000, endedAt = seconds * 1000, before = 1500, after = after }
+    in
+    [ test "the first rated game draws two points, before and after; the next ones add one" <|
+        \_ ->
+            []
+                |> rated 10000 1587.6
+                |> rated 20000 1540.2
+                |> Expect.equal [ { at = 20000, rating = 1540 }, { at = 10000, rating = 1588 }, { at = 9700, rating = 1500 } ]
+    , test "old points thin out: the newest 60 stay, then the last of each day, 240 in all" <|
+        \_ ->
+            let
+                -- Ten games a day, the newest at the end of day 1000
+                curve days =
+                    List.range 0 (days * 10 - 1)
+                        |> List.map (\i -> { at = 1000 * daySeconds - 1 - i * (daySeconds // 10), rating = 2000 - i })
+                        |> Curve.thin
+
+                twenty =
+                    curve 20
+            in
+            ( List.length twenty, List.map .rating (List.drop 58 twenty) |> List.take 4, List.length (curve 400) )
+                |> Expect.equal ( 60 + 14, [ 1942, 1941, 1940, 1930 ], 240 )
+    , test "a rated game moves both curves to the ratings it gave, a friendly one neither" <|
+        \_ ->
+            let
+                ends sessionId model =
+                    ( (profile sessionId model).curve |> List.map .rating
+                    , [ round (profile sessionId model).rating.value, 1500 ]
+                    )
+
+                follows ( curve, ratings ) =
+                    curve == ratings
+            in
+            ( [ s0, s1 ] |> List.map (\sessionId -> follows (ends sessionId playedOut))
+            , [ s0, s1 ] |> List.map (\sessionId -> (profile sessionId friendly).curve)
+            )
+                |> Expect.equal ( [ True, True ], [ [], [] ] )
+    , test "my profile carries my curve" <|
+        \_ ->
+            (Ladder.myProfile s0 playedOut).curve |> Expect.equal (profile s0 playedOut).curve
+    , test "a player's card counts my games against them, each from its own side" <|
+        \_ ->
+            let
+                against sessionId other =
+                    card sessionId other playedOut |> Maybe.map (.against >> (\{ wins, draws, losses } -> [ wins, draws, losses ]))
+            in
+            ( against s0 s1, against s1 s0 |> Maybe.map List.reverse )
+                |> Expect.all
+                    [ \( a, b ) -> Expect.equal a b
+                    , \( a, _ ) -> Maybe.map List.sum a |> Expect.equal (Just 1)
+                    ]
+    , test "their games against others are not in it" <|
+        \_ ->
+            let
+                s2 =
+                    Effect.Lamdera.sessionIdFromString "session-card-2"
+
+                third =
+                    Ladder.connected s2 (Effect.Lamdera.clientIdFromString "client-card-2") playedOut |> drop
+            in
+            card s2 s0 third
+                |> Maybe.map (\details -> ( details.games, details.against ))
+                |> Expect.equal (Just ( 1, { wins = 0, draws = 0, losses = 0 } ))
+    , test "an unknown reference has no card, and a card never carries more than the public reference" <|
+        \_ ->
+            ( Friends.details s0 "nobody" playedOut, card s0 s1 playedOut |> Maybe.map .ref )
+                |> Expect.equal ( Nothing, Just (Ladder.refOf (Ladder.keyOf s1 playedOut)) )
+    ]
 
 
 friendTests : List Test

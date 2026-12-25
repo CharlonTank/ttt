@@ -148,6 +148,9 @@ type alias Translation =
     , provisionalNote : String
     , gamesPlayed : String
     , gamePlayed : String
+    , ratingCurve : String
+    , curveLater : String
+    , againstYou : String
     , winsShort : String
     , drawsShort : String
     , lossesShort : String
@@ -353,6 +356,9 @@ translations lang =
             , provisionalNote = "Le « ? » part après une dizaine de parties"
             , gamesPlayed = "parties"
             , gamePlayed = "partie"
+            , ratingCurve = "Classement"
+            , curveLater = "La courbe commence à la prochaine partie classée."
+            , againstYou = "Toi contre ce joueur"
             , winsShort = "V"
             , drawsShort = "N"
             , lossesShort = "D"
@@ -554,6 +560,9 @@ translations lang =
             , provisionalNote = "The “?” goes away after about ten games"
             , gamesPlayed = "games"
             , gamePlayed = "game"
+            , ratingCurve = "Rating"
+            , curveLater = "The curve starts with the next rated game."
+            , againstYou = "You against this player"
             , winsShort = "W"
             , drawsShort = "D"
             , lossesShort = "L"

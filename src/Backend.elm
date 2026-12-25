@@ -183,6 +183,16 @@ updateFromFrontend sessionId clientId msg model =
         SearchPlayersToBackend text ->
             ( model, Effect.Lamdera.sendToFrontend clientId (PlayersFoundToFrontend text (Friends.search sessionId text model)) )
 
+        PlayerToBackend ref ->
+            ( model
+            , case Friends.details sessionId ref model of
+                Just details ->
+                    Effect.Lamdera.sendToFrontend clientId (PlayerToFrontend details)
+
+                Nothing ->
+                    Command.none
+            )
+
         FollowToBackend ref on ->
             Friends.follow sessionId ref on model
 

@@ -245,6 +245,31 @@ type alias PlayerCard =
     , name : String
     , rating : Rating
     , step : PlayerCardStep
+
+    -- Asked when the card opens
+    , details : Maybe PlayerDetails
+    }
+
+
+{-| What a player's card shows of them. `against`: my own games against them, counted from my side.
+-}
+type alias PlayerDetails =
+    { ref : String
+    , rating : Rating
+    , games : Int
+    , wins : Int
+    , draws : Int
+    , losses : Int
+    , xp : Int
+    , curve : List CurvePoint
+    , against : Against
+    }
+
+
+type alias Against =
+    { wins : Int
+    , draws : Int
+    , losses : Int
     }
 
 
@@ -575,6 +600,17 @@ type alias PlayerProfile =
     -- Experience (Levels), and the day (Levels.day) it last grew
     , xp : Int
     , xpDay : Int
+
+    -- The rating after each rated game, newest first (Curve)
+    , curve : List CurvePoint
+    }
+
+
+{-| `at`: seconds since 1970.
+-}
+type alias CurvePoint =
+    { at : Int
+    , rating : Int
     }
 
 
@@ -725,6 +761,7 @@ type alias MyProfile =
     , apple : Bool
     , hasPassword : Bool
     , xp : Int
+    , curve : List CurvePoint
     }
 
 
@@ -912,6 +949,7 @@ type ToBackend
     | RequestReplayToBackend (Id GameId)
     | FriendsToBackend
     | SearchPlayersToBackend String
+    | PlayerToBackend String
     | FollowToBackend String Bool
     | InviteToBackend String
     | DeclineInviteToBackend String
@@ -951,6 +989,7 @@ type ToFrontend
     | ReplayToFrontend (Id GameId) (Maybe ReplayGame)
     | FriendsToFrontend FriendsList
     | PlayersFoundToFrontend String (List FriendRow)
+    | PlayerToFrontend PlayerDetails
     | ChallengeToFrontend ChallengeView
     | FeedbackSentToFrontend
     | AdminViewToFrontend AdminView
