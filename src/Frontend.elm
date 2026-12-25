@@ -4249,7 +4249,7 @@ gamesLine t figures =
 resultsLine : Translation -> { a | wins : Int, draws : Int, losses : Int } -> String
 resultsLine t { wins, draws, losses } =
     [ ( wins, t.winsShort ), ( draws, t.drawsShort ), ( losses, t.lossesShort ) ]
-        |> List.map (\( count, label ) -> String.fromInt count ++ " " ++ label)
+        |> List.map (\( count, label ) -> String.fromInt count ++ "\u{00A0}" ++ label)
         |> String.join " · "
 
 
@@ -4346,7 +4346,7 @@ viewPlayerDetails ({ t } as userConfig) now maybeDetails =
                     text ""
 
                   else
-                    div [ Dom.idToAttribute (Dom.id "player-against") ] [ text (t.againstYou ++ " : " ++ resultsLine t details.against) ]
+                    div [ Dom.idToAttribute (Dom.id "player-against") ] [ text (t.againstYou ++ resultsLine t details.against) ]
                 ]
         )
 
@@ -4379,7 +4379,7 @@ viewPlayerCard ({ t, c } as userConfig) model card =
 
         -- Two buttons share a line, so that the whole card holds on a small screen
         pair =
-            div [ style "display" "grid", style "grid-template-columns" "repeat(auto-fit, minmax(110px, 1fr))", style "gap" "10px" ]
+            div [ style "display" "grid", style "grid-template-columns" "repeat(auto-fit, minmax(88px, 1fr))", style "gap" "10px" ]
 
         half =
             [ style "padding" "10px 4px", style "font-size" "0.7em" ]

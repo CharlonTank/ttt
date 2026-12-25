@@ -98,7 +98,8 @@ draw c texts points first last =
             toFloat (max 0 (40 - (high - low))) / 2
 
         ( left, right ) =
-            ( 40, width - 8 )
+            -- Room for four digits of the pixel font
+            ( 50, width - 8 )
 
         ( top, bottom ) =
             ( 10, height - 22 )
@@ -168,7 +169,13 @@ draw c texts points first last =
                , Svg.circle
                     [ SA.cx (String.fromFloat (xOf last.at)), SA.cy (String.fromFloat (yOf last.rating)), SA.r "4.5", SA.fill c.primary, SA.stroke c.background, SA.strokeWidth "2" ]
                     []
-               , ink [ SA.x (String.fromFloat left), SA.y (String.fromFloat (height - 6)) ] (texts.ago first.at)
+               , ink [ SA.x (String.fromFloat left), SA.y (String.fromFloat (height - 6)) ]
+                    (if texts.ago first.at == texts.ago last.at then
+                        ""
+
+                     else
+                        texts.ago first.at
+                    )
                , ink [ SA.x (String.fromFloat right), SA.y (String.fromFloat (height - 6)), SA.textAnchor "end" ] (texts.ago last.at)
                ]
             ++ List.map target points
