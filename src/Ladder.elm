@@ -1,6 +1,10 @@
 module Ladder exposing
     ( abandon
     , codeGenerator
+    , emptyPlay
+    , finish
+    , pickBot
+    , startTournamentGame
     , eitherBlocked
     , isOnline
     , profileOf
@@ -68,6 +72,7 @@ import Rating exposing (Rating)
 import SeqDict exposing (SeqDict)
 import Push
 import Set exposing (Set)
+import Tournament.Rules
 import Types exposing (..)
 import UUID
 
@@ -508,7 +513,7 @@ lastEndedGameOf key model =
 
 inLiveGame : PlayerKey -> BackendModel -> Bool
 inLiveGame key model =
-    liveGameOf key model /= Nothing
+    liveGameOf key model /= Nothing || Tournament.Rules.playsNow key model.tournament
 
 
 join : SessionId -> BackendModel -> ( BackendModel, Cmd )
@@ -657,6 +662,7 @@ busyBots model =
                     _ ->
                         Nothing
             )
+        |> List.append (List.concatMap (\table -> [ table.x, table.o ]) model.tournament.tables)
         |> Set.fromList
 
 
@@ -959,7 +965,19 @@ emptyPlay =
 
 
 startGame : Bool -> PlayerKey -> PlayerKey -> BackendModel -> ( BackendModel, Cmd )
-startGame rated a b model =
+startGame =
+    startGameIn Nothing
+
+
+{-| A tournament's game is rated like a ranked one, as on Lichess (and in Tamalou).
+-}
+startTournamentGame : Int -> PlayerKey -> PlayerKey -> BackendModel -> ( BackendModel, Cmd )
+startTournamentGame number =
+    startGameIn (Just { number = number, x = Nothing, o = Nothing }) True
+
+
+startGameIn : Maybe TournamentGame -> Bool -> PlayerKey -> PlayerKey -> BackendModel -> ( BackendModel, Cmd )
+startGameIn tournament rated a b model =
     let
         ( ( uuid, aIsX ), model2 ) =
             roll (Random.pair UUID.generator (Random.uniform True [ False ])) model
@@ -988,6 +1006,7 @@ startGame rated a b model =
             , turnDeadline = Effect.Time.millisToPosix (nowMs model + turnMs)
             , ending = Nothing
             , rated = rated
+            , tournament = tournament
             }
 
         model3 =
@@ -1037,6 +1056,19 @@ toFrontendGame key game =
     , opponentAway = False
     , rated = game.rated
     , replayable = False
+    , tournament =
+        game.tournament
+            |> Maybe.map
+                (\part ->
+                    { number = part.number
+                    , score =
+                        if side == X then
+                            part.x
+
+                        else
+                            part.o
+                    }
+                )
     , ending =
         game.ending
             |> Maybe.map
@@ -1366,8 +1398,12 @@ finish game winner reason model =
                     , lastSeen = model.now
                 }
 
+        -- A tournament's game goes to its standings
+        ( tournamentGame, tournament ) =
+            Tournament.Rules.finished (nowMs model) winner reason game model.tournament
+
         ended =
-            { game | ending = Just { winner = winner, reason = reason, xAfter = xAfter, oAfter = oAfter, at = model.now, xXp = xpGain game.x.player, oXp = xpGain game.o.player } }
+            { game | tournament = tournamentGame, ending = Just { winner = winner, reason = reason, xAfter = xAfter, oAfter = oAfter, at = model.now, xXp = xpGain game.x.player, oXp = xpGain game.o.player } }
 
         model2 =
             model
@@ -1379,6 +1415,7 @@ finish game winner reason model =
                 | games = SeqDict.remove game.id model2.games
                 , finishedGames = SeqDict.insert game.id ended model2.finishedGames
                 , history = History.keep ended model2.history
+                , tournament = tournament
             }
     in
     ( model3
@@ -1655,7 +1692,7 @@ eitherBlocked a b model =
 
 
 {-| The player a reference names, among those the app can show: the opponents
-of my games (live and of the last day) and the leaderboard.
+of my games (live and of the last day), the tournament and the leaderboard.
 -}
 resolveRef : PlayerKey -> String -> BackendModel -> Maybe PlayerKey
 resolveRef me ref model =
@@ -1674,7 +1711,7 @@ resolveRef me ref model =
                             Nothing
                     )
     in
-    (opponents ++ List.map Tuple.first (leaderboardEntries model))
+    (opponents ++ Tournament.Rules.players model.tournament ++ List.map Tuple.first (leaderboardEntries model))
         |> List.Extra.find (\key -> key /= me && refOf key == ref)
 
 

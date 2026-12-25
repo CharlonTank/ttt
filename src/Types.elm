@@ -62,6 +62,7 @@ type Route
     | MyGamesRoute
     | ReplayRoute (Id GameId)
     | FriendsRoute
+    | TournamentRoute
 
 
 type GameResult
@@ -165,6 +166,7 @@ type alias FrontendModel =
     , friends : Maybe FriendsList
     , friendSearch : String
     , playersFound : Maybe (List FriendRow) -- Nothing: the server has not answered yet
+    , tournament : TournamentPage
     }
 
 
@@ -415,6 +417,9 @@ type alias ServerGame =
     , turnDeadline : Effect.Time.Posix
     , ending : Maybe BackendEnding
     , rated : Bool
+
+    -- The tournament it is played in
+    , tournament : Maybe TournamentGame
     }
 
 
@@ -563,6 +568,158 @@ type ChallengeProblem
     | ChallengeDeclined
 
 
+{-| A tournament (Tournament.Rules) is named by its number: the Unix hour it starts at. A player's row in it.
+`since`: when its points last changed, or when the player joined (ms). `sheet`: one character a game, oldest first,
+"0".."9" its points, "A".."J" the same doubled.
+-}
+type alias TournamentRow =
+    { points : Int
+    , games : Int
+    , wins : Int
+    , streak : Int
+    , since : Int
+    , sheet : String
+    }
+
+
+type alias TournamentScore =
+    { points : Int
+    , doubled : Bool
+    }
+
+
+{-| What a game carries of its tournament. The scores come at its end, unless it does not count (an aborted game, or
+one that ended after the tournament).
+-}
+type alias TournamentGame =
+    { number : Int
+    , x : Maybe TournamentScore
+    , o : Maybe TournamentScore
+    }
+
+
+{-| The same, as one of its players sees it. -}
+type alias TournamentMark =
+    { number : Int
+    , score : Maybe TournamentScore
+    }
+
+
+type alias TournamentSearch =
+    { player : PlayerKey
+    , botAt : Int
+    }
+
+
+{-| Two bots playing each other in a tournament: only how it ends is worked out, when it ends (ms). -}
+type alias TournamentTable =
+    { number : Int
+    , x : String
+    , o : String
+    , endsAt : Int
+    }
+
+
+type alias Medals =
+    { gold : Int
+    , silver : Int
+    , bronze : Int
+    }
+
+
+type alias TournamentPlace =
+    { place : Int
+    , points : Int
+    }
+
+
+{-| A tournament that is over: its podium, and the place of every person who played in it. -}
+type alias TournamentPast =
+    { number : Int
+    , players : Int
+    , podium : List { player : PlayerKey, place : Int, points : Int, games : Int }
+    , people : SeqDict PlayerKey TournamentPlace
+    }
+
+
+{-| The tournament running, or the next one between two. -}
+type alias TournamentState =
+    { number : Int
+    , rows : SeqDict PlayerKey TournamentRow
+
+    -- Those who signed up were told that it starts soon
+    , called : Bool
+    , searching : List TournamentSearch
+
+    -- The bots that play it from its start to its last minutes, and when each is ready for a game (ms)
+    , regulars : SeqDict String Int
+    , tables : List TournamentTable
+    , previous : Maybe TournamentPast
+    , medals : SeqDict PlayerKey Medals
+    }
+
+
+type alias TournamentLine =
+    { place : Int
+    , ref : String
+    , name : String
+    , rating : Rating
+    , points : Int
+    , games : Int
+    , streak : Int
+    , sheet : String
+    , isMe : Bool
+    }
+
+
+type alias TournamentPodium =
+    { number : Int
+    , players : Int
+    , podium : List TournamentLine
+    , me : Maybe TournamentPlace
+    }
+
+
+{-| The tournament as a player sees it. `now`: the server's clock (ms). -}
+type alias TournamentView =
+    { number : Int
+    , now : Int
+    , players : Int
+    , top : List TournamentLine
+    , me : Maybe TournamentLine
+    , searching : Bool
+    , previous : Maybe TournamentPodium
+    , medals : Medals
+    , notice : Maybe TournamentNotice
+    }
+
+
+type TournamentNotice
+    = TournamentSoon
+      -- The one I played is over: its number, my place, how many played
+    | TournamentOver Int Int Int
+
+
+type TournamentOp
+    = TournamentInfo
+    | TournamentJoin
+    | TournamentPlay
+    | TournamentStop
+
+
+{-| What the app keeps of it. `gap`: the server's clock less this device's (ms); `utcOffset`: this device's time zone,
+in minutes; `nextAt`: when the next game's search starts by itself, on the result window (ms); the notice goes away
+by itself at `until`.
+-}
+type alias TournamentPage =
+    { view : Maybe TournamentView
+    , gap : Int
+    , utcOffset : Int
+    , nextAt : Maybe Int
+    , notice : Maybe { what : TournamentNotice, until : Int }
+    }
+
+
 type alias PlayerProfile =
     { name : String
     , rating : Rating
@@ -676,6 +833,7 @@ type alias FrontendOnlineGame =
 
     -- The game is over and the server kept it: "Watch the game again"
     , replayable : Bool
+    , tournament : Maybe TournamentMark
     }
 
 
@@ -773,6 +931,7 @@ type alias BackendModel =
     -- Who each player follows, newest first (Friends), and when they last invited someone (ms)
     , follows : SeqDict PlayerKey (List PlayerKey)
     , invitedAt : SeqDict PlayerKey Int
+    , tournament : TournamentState
     }
 
 
@@ -834,6 +993,10 @@ type FrontendMsg
     | InvitePlayer String
     | AcceptInvite String
     | DeclineInvite String
+    | NavigateToTournament
+    | TournamentAsked TournamentOp
+    | GotUtcOffset Int
+    | DismissTournamentNotice
     | LoadingComplete
     | KeyLeft
     | KeyRight
@@ -915,6 +1078,7 @@ type ToBackend
     | FollowToBackend String Bool
     | InviteToBackend String
     | DeclineInviteToBackend String
+    | TournamentToBackend TournamentOp
     | RegisterPushToBackend String Language
     | CreateChallengeToBackend
     | CancelChallengeToBackend
@@ -951,6 +1115,7 @@ type ToFrontend
     | ReplayToFrontend (Id GameId) (Maybe ReplayGame)
     | FriendsToFrontend FriendsList
     | PlayersFoundToFrontend String (List FriendRow)
+    | TournamentToFrontend TournamentView
     | ChallengeToFrontend ChallengeView
     | FeedbackSentToFrontend
     | AdminViewToFrontend AdminView

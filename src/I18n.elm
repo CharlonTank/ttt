@@ -202,6 +202,36 @@ type alias Translation =
     , updateBody : String
     , updateButton : String
     , updateLater : String
+    , tournament : String
+    , tournamentAt : String -> String
+    , tournamentOf : String -> String
+    , tournamentHour : Int -> Int -> String
+    , tournamentEndsIn : Int -> String
+    , tournamentStartsIn : Int -> String
+    , tournamentPlayers : Int -> String
+    , tournamentSigned : Int -> String
+    , tournamentRule : String
+    , tournamentFireRule : String
+    , tournamentRated : String
+    , tournamentPlay : String
+    , tournamentStop : String
+    , tournamentClosing : String -> String
+    , tournamentJoin : String
+    , tournamentIn : String -> String
+    , tournamentInPush : String
+    , tournamentRemind : String
+    , tournamentCall : String
+    , tournamentPlace : Int -> Int -> String
+    , tournamentOnFire : String
+    , tournamentPrevious : String -> String
+    , tournamentMedals : String
+    , tournamentScored : Int -> String
+    , tournamentTooLate : String
+    , tournamentNext : String
+    , tournamentSee : String
+    , tournamentJoinNow : String
+    , tournamentSoon : String
+    , tournamentOver : String -> Int -> Int -> String
     }
 
 
@@ -407,6 +437,36 @@ translations lang =
             , updateBody = "L'application a une nouvelle mise à jour. Merci de mettre à jour."
             , updateButton = "Mettre à jour"
             , updateLater = "Plus tard"
+            , tournament = "Tournoi"
+            , tournamentAt = \hour -> "Tournoi à " ++ hour
+            , tournamentOf = \hour -> "Tournoi de " ++ hour
+            , tournamentHour = \hour minute -> String.fromInt hour ++ "h" ++ (if minute == 0 then "" else String.padLeft 2 '0' (String.fromInt minute))
+            , tournamentEndsIn = \n -> "fin dans " ++ String.fromInt n ++ " min"
+            , tournamentStartsIn = \n -> "dans " ++ (if n < 60 then String.fromInt n ++ " min" else String.fromInt (n // 60) ++ " h " ++ String.padLeft 2 '0' (String.fromInt (modBy 60 n)))
+            , tournamentPlayers = \n -> String.fromInt n ++ (if n < 2 then " joueur" else " joueurs")
+            , tournamentSigned = \n -> String.fromInt n ++ (if n < 2 then " inscrit" else " inscrits")
+            , tournamentRule = "Pendant une heure, enchaîne les parties : 2 points la victoire, 1 le nul."
+            , tournamentFireRule = "🔥 Deux victoires de suite : chaque partie compte double tant que tu gagnes !"
+            , tournamentRated = "Ton classement est en jeu aussi."
+            , tournamentPlay = "Jouer une partie"
+            , tournamentStop = "Recherche… · Arrêter"
+            , tournamentClosing = \hour -> "Dernières parties ! Le prochain tournoi commence à " ++ hour ++ "."
+            , tournamentJoin = "Je participe"
+            , tournamentIn = \hour -> "Tu es inscrit ! Rendez-vous à " ++ hour ++ "."
+            , tournamentInPush = "Tu es inscrit ! On te prévient 10 minutes avant."
+            , tournamentRemind = "Me prévenir 10 min avant"
+            , tournamentCall = "Joue une partie pour entrer dans la course !"
+            , tournamentPlace = \place players -> "Ta place : " ++ String.fromInt place ++ " sur " ++ String.fromInt players
+            , tournamentOnFire = "🔥 Ta prochaine partie compte double !"
+            , tournamentPrevious = \hour -> "Dernier tournoi (" ++ hour ++ ")"
+            , tournamentMedals = "Tes médailles :"
+            , tournamentScored = \n -> "+" ++ String.fromInt n ++ (if n < 2 then " point" else " points")
+            , tournamentTooLate = "Finie après le tournoi : elle ne compte pas."
+            , tournamentNext = "Partie suivante"
+            , tournamentSee = "Voir le tournoi"
+            , tournamentJoinNow = "Rejoindre le tournoi"
+            , tournamentSoon = "Ton tournoi commence dans 10 minutes !"
+            , tournamentOver = \hour place players -> "Tournoi de " ++ hour ++ " terminé : ta place " ++ String.fromInt place ++ " sur " ++ String.fromInt players
             }
 
         EN ->
@@ -608,6 +668,36 @@ translations lang =
             , updateBody = "The app has a new update. Please update."
             , updateButton = "Update"
             , updateLater = "Later"
+            , tournament = "Tournament"
+            , tournamentAt = \hour -> "Tournament at " ++ hour
+            , tournamentOf = \hour -> hour ++ " tournament"
+            , tournamentHour = \hour minute -> String.fromInt (modBy 12 (hour + 11) + 1) ++ (if minute == 0 then "" else ":" ++ String.padLeft 2 '0' (String.fromInt minute)) ++ (if hour < 12 then " am" else " pm")
+            , tournamentEndsIn = \n -> "ends in " ++ String.fromInt n ++ " min"
+            , tournamentStartsIn = \n -> "in " ++ (if n < 60 then String.fromInt n ++ " min" else String.fromInt (n // 60) ++ " h " ++ String.padLeft 2 '0' (String.fromInt (modBy 60 n)))
+            , tournamentPlayers = \n -> String.fromInt n ++ (if n == 1 then " player" else " players")
+            , tournamentSigned = \n -> String.fromInt n ++ " signed up"
+            , tournamentRule = "For an hour, play as many games as you like: a win 2 points, a draw 1."
+            , tournamentFireRule = "🔥 Two wins in a row: every game counts double until you stop winning!"
+            , tournamentRated = "Your rating is on the line too."
+            , tournamentPlay = "Play a game"
+            , tournamentStop = "Searching… · Stop"
+            , tournamentClosing = \hour -> "Last games! The next tournament starts at " ++ hour ++ "."
+            , tournamentJoin = "Count me in"
+            , tournamentIn = \hour -> "You're in! See you at " ++ hour ++ "."
+            , tournamentInPush = "You're in! We'll remind you 10 minutes before."
+            , tournamentRemind = "Remind me 10 min before"
+            , tournamentCall = "Play a game to join in!"
+            , tournamentPlace = \place players -> "Your place: " ++ String.fromInt place ++ " of " ++ String.fromInt players
+            , tournamentOnFire = "🔥 Your next game counts double!"
+            , tournamentPrevious = \hour -> "Last tournament (" ++ hour ++ ")"
+            , tournamentMedals = "Your medals:"
+            , tournamentScored = \n -> "+" ++ String.fromInt n ++ (if n == 1 then " point" else " points")
+            , tournamentTooLate = "It ended after the tournament: it doesn't count."
+            , tournamentNext = "Next game"
+            , tournamentSee = "See the tournament"
+            , tournamentJoinNow = "Join the tournament"
+            , tournamentSoon = "Your tournament starts in 10 minutes!"
+            , tournamentOver = \hour place players -> hour ++ " tournament over: your place " ++ String.fromInt place ++ " of " ++ String.fromInt players
             }
 
 

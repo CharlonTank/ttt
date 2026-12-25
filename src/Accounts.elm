@@ -55,6 +55,7 @@ import Names
 import Random
 import SeqDict
 import Set
+import Tournament
 import Types exposing (..)
 
 
@@ -356,6 +357,7 @@ carryGuest sessionId accountId model =
     { model | history = History.rekey (GuestKey sessionId) (AccountKey accountId) model.history }
         |> carryBlocks sessionId accountId
         |> Friends.carry (GuestKey sessionId) (AccountKey accountId)
+        |> Tournament.carry (GuestKey sessionId) (AccountKey accountId)
 
 
 {-| The players I blocked as a guest stay blocked once I sign in. -}
@@ -445,6 +447,7 @@ erase sessionId accountId account model =
                     }
                     devices
                     |> Friends.forget (AccountKey accountId)
+                    |> Tournament.forget (AccountKey accountId)
                     |> clearFailures account.profile.name
         in
         ( model1
@@ -698,6 +701,7 @@ takeApple op sessionId sub accountId emptyId empty model =
                 , appleIds = SeqDict.insert sub accountId model.appleIds
             }
                 |> Friends.carry (AccountKey emptyId) (AccountKey accountId)
+                |> Tournament.carry (AccountKey emptyId) (AccountKey accountId)
                 |> clearFailures empty.profile.name
     in
     ( model1
