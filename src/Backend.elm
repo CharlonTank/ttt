@@ -8,6 +8,7 @@ import Effect.Lamdera exposing (ClientId, SessionId)
 import Effect.Subscription as Subscription exposing (Subscription)
 import Effect.Time
 import Feedback
+import Friends
 import History
 import Lamdera
 import Ladder
@@ -65,6 +66,8 @@ init =
       , admins = []
       , appleIds = SeqDict.empty
       , history = []
+      , follows = SeqDict.empty
+      , invitedAt = SeqDict.empty
       }
     , Command.none
     )
@@ -84,6 +87,9 @@ update msg model =
 
         BackendTick now ->
             Ladder.tick now model
+
+        BotAcceptsDue code ->
+            Friends.botAccepts code model
 
         BotMoveDue gameId moveCount ->
             Ladder.botMoveDue gameId moveCount model
@@ -108,6 +114,7 @@ updateFromFrontend sessionId clientId msg model =
             -- Sent by every page load: profile, queue and game state, even when the
             -- websocket was kept across a deploy and no ClientConnected came
             Ladder.connected sessionId clientId (Push.forgetVisit (Ladder.keyOf sessionId model) model)
+                |> (\( model2, cmd ) -> ( model2, Command.batch [ cmd, Friends.sendList sessionId model2, Friends.pendingInvite sessionId model2 ] ))
 
         RequestBackendModelToBackend ->
             -- The backend model holds every account and every session id: it is not
@@ -169,6 +176,21 @@ updateFromFrontend sessionId clientId msg model =
             , Effect.Lamdera.sendToFrontend clientId
                 (ReplayToFrontend gameId (History.replayOf (Ladder.keyOf sessionId model) gameId model.history))
             )
+
+        FriendsToBackend ->
+            ( model, Friends.sendList sessionId model )
+
+        SearchPlayersToBackend text ->
+            ( model, Effect.Lamdera.sendToFrontend clientId (PlayersFoundToFrontend text (Friends.search sessionId text model)) )
+
+        FollowToBackend ref on ->
+            Friends.follow sessionId ref on model
+
+        InviteToBackend ref ->
+            Friends.invite sessionId ref model
+
+        DeclineInviteToBackend code ->
+            Friends.decline sessionId code model
 
         RegisterPushToBackend token language ->
             ( Push.register sessionId token language model, Command.none )

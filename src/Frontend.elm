@@ -19,6 +19,7 @@ import Effect.Process
 import Effect.Subscription as Subscription exposing (Subscription)
 import Effect.Task
 import Effect.Time
+import Friends.View
 import GameLogic
     exposing
         ( checkBigBoardWinner
@@ -223,6 +224,9 @@ init url key =
             , adminTrustInput = ""
             , adminShots = SeqDict.empty
             , myGames = Nothing
+            , friends = Nothing
+            , friendSearch = ""
+            , playersFound = []
             , replay = ReplayLoading
             }
 
@@ -271,6 +275,9 @@ routeFromUrl url =
 
         "/leaderboard" ->
             LeaderboardRoute
+
+        "/friends" ->
+            FriendsRoute
 
         _ ->
             case String.split "/" url.path of
@@ -763,7 +770,14 @@ update msg ({ localStorage } as model) =
             )
 
         Tick newTime ->
-            ( { model | now = newTime }, Command.none )
+            ( { model | now = newTime }
+            , -- Who is there changes while one looks
+              if model.route == FriendsRoute && modBy 10 (Effect.Time.posixToMillis newTime // 1000) == 0 then
+                Effect.Lamdera.sendToBackend FriendsToBackend
+
+              else
+                Command.none
+            )
 
         ShowAbandonConfirm ->
             ( { model | showAbandonConfirm = True }, Command.none )
@@ -860,6 +874,58 @@ update msg ({ localStorage } as model) =
 
                 _ ->
                     update RedoMove model
+
+        NavigateToFriends ->
+            ( { model | route = FriendsRoute, friendSearch = "", playersFound = [] }
+            , Command.batch [ Nav.pushUrl model.key "/friends", Audio.playSound ButtonClickSound ]
+            )
+
+        UpdateFriendSearch search ->
+            ( { model
+                | friendSearch = search
+                , playersFound =
+                    if String.length (String.trim search) >= 2 then
+                        model.playersFound
+
+                    else
+                        []
+              }
+            , if String.length (String.trim search) >= 2 then
+                Effect.Lamdera.sendToBackend (SearchPlayersToBackend search)
+
+              else
+                Command.none
+            )
+
+        FollowPlayer ref on ->
+            -- My lists come back from the server; the search shows it at once
+            ( { model
+                | playersFound =
+                    List.map
+                        (\row ->
+                            if row.ref == ref then
+                                { row | followed = on }
+
+                            else
+                                row
+                        )
+                        model.playersFound
+              }
+            , Command.batch [ Effect.Lamdera.sendToBackend (FollowToBackend ref on), Audio.playSound ButtonClickSound ]
+            )
+
+        InvitePlayer ref ->
+            ( { model | playerCard = Nothing }
+            , Command.batch [ Effect.Lamdera.sendToBackend (InviteToBackend ref), Audio.playSound ButtonClickSound ]
+            )
+
+        AcceptInvite code ->
+            ( { model | challenge = JoiningChallenge code }
+            , Command.batch [ Effect.Lamdera.sendToBackend (AcceptChallengeToBackend code), Audio.playSound ButtonClickSound ]
+            )
+
+        DeclineInvite code ->
+            ( { model | challenge = NoChallenge }, Effect.Lamdera.sendToBackend (DeclineInviteToBackend code) )
 
         NavigateToMyGames ->
             -- UrlChanged asks the server for them
@@ -1180,6 +1246,9 @@ requestGames route =
         ReplayRoute gameId ->
             Effect.Lamdera.sendToBackend (RequestReplayToBackend gameId)
 
+        FriendsRoute ->
+            Effect.Lamdera.sendToBackend FriendsToBackend
+
         _ ->
             Command.none
 
@@ -1462,6 +1531,16 @@ updateFromBackend msg model =
         LeaderboardToFrontend board ->
             ( { model | leaderboard = Just board }, Command.none )
 
+        FriendsToFrontend list ->
+            ( { model | friends = Just list }, Command.none )
+
+        PlayersFoundToFrontend search rows ->
+            if search == model.friendSearch then
+                ( { model | playersFound = rows }, Command.none )
+
+            else
+                ( model, Command.none )
+
         MyGamesToFrontend games ->
             ( { model | myGames = Just games }, Command.none )
 
@@ -1711,6 +1790,9 @@ view model =
                     ( MyGamesRoute, _, _ ) ->
                         History.View.myGames userConfig model
 
+                    ( FriendsRoute, _, _ ) ->
+                        Friends.View.friends userConfig model
+
                     ( ReplayRoute _, _, _ ) ->
                         History.View.replay userConfig
                             (\replay -> viewBigBoard userConfig (History.frozen replay) False)
@@ -1750,6 +1832,11 @@ view model =
 
                             Nothing ->
                                 text ""
+                       , if model.route /= HomeRoute && isInvitation model.challenge then
+                            viewChallenge userConfig model
+
+                         else
+                            text ""
                        , viewUpdatePopup userConfig model
                        , case model.feedback of
                             Just form ->
@@ -1779,9 +1866,10 @@ viewGameButton : UserConfig -> HtmlId -> String -> FrontendMsg -> Html FrontendM
 viewGameButton userConfig htmlId label msg =
     button
         (Button.secondary userConfig
-            ++ [ style "margin" "10px"
+            ++ [ style "margin" "10px 0"
                , style "width" "100%"
                , style "max-width" "300px"
+               , style "line-height" "1.4"
                , onClick msg
                , Dom.idToAttribute htmlId
                ]
@@ -1843,11 +1931,21 @@ playOnlineButton ({ t } as userConfig) model =
 
 viewHome : UserConfig -> FrontendModel -> Html FrontendMsg
 viewHome ({ t, c } as userConfig) model =
+    let
+        halfButton htmlId label msg =
+            button
+                (Button.secondary userConfig
+                    ++ [ style "flex" "1 1 0", style "min-width" "0", style "padding-left" "4px", style "padding-right" "4px", style "font-size" "clamp(11px, 3.7vw, 16px)", onClick msg, Dom.idToAttribute htmlId ]
+                )
+                [ text label ]
+    in
     div
         (Container.card c
             ++ [ style "text-align" "center"
-               , style "max-width" "400px"
-               , style "width" "90%"
+               , style "max-width" "440px"
+               , style "width" "92%"
+               , style "box-sizing" "border-box"
+               , style "padding" "30px 14px"
                , style "color" c.text
                , style "margin" "64px 0 16px"
                ]
@@ -1862,7 +1960,18 @@ viewHome ({ t, c } as userConfig) model =
                 , T.text c t.description
                 , playOnlineButton userConfig model
                 , viewGameButton userConfig (Dom.id "gameWithBot") t.playWithBot StartGameWithBot
-                , viewGameButton userConfig (Dom.id "leaderboard") t.leaderboardTitle NavigateToLeaderboard
+                , div [ style "display" "flex", style "gap" "10px", style "width" "300px", style "max-width" "100%", style "margin" "10px auto" ]
+                    [ halfButton (Dom.id "leaderboard") t.leaderboardTitle NavigateToLeaderboard
+                    , halfButton (Dom.id "friends")
+                        (case Friends.View.onlineCount model of
+                            0 ->
+                                t.friends
+
+                            n ->
+                                t.friends ++ " (" ++ String.fromInt n ++ ")"
+                        )
+                        NavigateToFriends
+                    ]
                 , viewGameButton userConfig (Dom.id "toggleRules") t.rulesTitle ToggleRulesModal
                 , viewGameButton userConfig (Dom.id "challenge-friend") t.challengeFriend CreateChallenge
                 , viewGameButton userConfig (Dom.id "gameWithFriend") t.playWithFriend StartGameWithFriend
@@ -1893,6 +2002,27 @@ shouldOfferPush model =
                 && (me.games >= 3)
                 && (info.notNow < 3)
                 && (Effect.Time.posixToMillis model.now - info.askedAt >= 14 * 24 * 3600 * 1000)
+
+        _ ->
+            False
+
+
+{-| What shows on any page, not only at home: an invitation, mine or another player's, and its answer.
+-}
+isInvitation : ChallengeView -> Bool
+isInvitation challenge =
+    case challenge of
+        InvitedPlayer _ ->
+            True
+
+        InvitedBy _ _ ->
+            True
+
+        JoiningChallenge _ ->
+            True
+
+        ChallengeGone _ ->
+            True
 
         _ ->
             False
@@ -1952,6 +2082,24 @@ viewChallenge ({ t, c } as userConfig) model =
                 , closeButton DismissChallenge t.cancelAbandon "challenge-dismiss"
                 ]
 
+        InvitedPlayer name ->
+            card
+                [ T.h2 c t.invitedTitle
+                , div [ style "margin" "0 0 12px", Dom.idToAttribute (Dom.id "invited-player") ] [ text name ]
+                , T.text c t.invitedWait
+                , closeButton CancelChallenge t.cancelAbandon "invite-cancel"
+                ]
+
+        InvitedBy code name ->
+            card
+                [ T.h2 c name
+                , T.text c t.invitesYou
+                , div [ style "display" "flex", style "flex-direction" "column", style "gap" "10px" ]
+                    [ button (Button.primary userConfig ++ [ onClick (AcceptInvite code), Dom.idToAttribute (Dom.id "invite-accept") ]) [ text t.acceptInvite ]
+                    , closeButton (DeclineInvite code) t.declineInvite "invite-decline"
+                    ]
+                ]
+
         ChallengeGone problem ->
             card
                 [ T.h2 c t.challengeFriend
@@ -1962,6 +2110,9 @@ viewChallenge ({ t, c } as userConfig) model =
 
                         ChallengeBusy ->
                             t.challengeBusy
+
+                        ChallengeDeclined ->
+                            t.inviteDeclined
                     )
                 , closeButton DismissChallenge t.close "challenge-dismiss"
                 ]
@@ -4147,6 +4298,12 @@ viewPlayerCard ({ t, c } as userConfig) model card =
                 |> Maybe.map (.blocked >> List.any (\b -> b.ref == card.ref))
                 |> Maybe.withDefault False
 
+        known =
+            Friends.View.presenceOf card.ref model
+
+        followed =
+            known |> Maybe.map .followed |> Maybe.withDefault False
+
         tier =
             Rating.tierFor card.rating
 
@@ -4198,6 +4355,25 @@ viewPlayerCard ({ t, c } as userConfig) model card =
 
                           else
                             text ""
+                        , if known |> Maybe.map (\row -> row.presence == PresenceOnline && not blocked) |> Maybe.withDefault False then
+                            button (Button.primary userConfig ++ [ onClick (InvitePlayer card.ref), Dom.idToAttribute (Dom.id "card-invite") ]) [ text t.invite ]
+
+                          else
+                            text ""
+                        , if blocked then
+                            text ""
+
+                          else
+                            button
+                                (Button.primary userConfig ++ [ onClick (FollowPlayer card.ref (not followed)), Dom.idToAttribute (Dom.id "card-follow") ])
+                                [ text
+                                    (if followed then
+                                        t.unfollow
+
+                                     else
+                                        t.follow
+                                    )
+                                ]
                         , button (Button.secondary userConfig ++ [ onClick ShowReportReasons, Dom.idToAttribute (Dom.id "report-button") ]) [ text t.reportPlayer ]
                         , blockButton
                         , closeButton t.close
@@ -4371,6 +4547,9 @@ feedbackContext model =
 
                 MyGamesRoute ->
                     "mes parties"
+
+                FriendsRoute ->
+                    "amis"
 
                 ReplayRoute _ ->
                     "revoir une partie"

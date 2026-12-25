@@ -1,5 +1,13 @@
 module Ladder exposing
     ( abandon
+    , codeGenerator
+    , eitherBlocked
+    , isOnline
+    , profileOf
+    , resolveRef
+    , roll
+    , sendTo
+    , startChallenge
     , acceptChallenge
     , block
     , cancelChallenge
@@ -1718,7 +1726,15 @@ block sessionId ref on model =
                             model
 
                         else
-                            { model | blocks = SeqDict.insert me (List.take 200 ({ ref = ref, name = (profileOf target model).name } :: mine)) model.blocks }
+                            { model
+                                | blocks = SeqDict.insert me (List.take 200 ({ ref = ref, name = (profileOf target model).name } :: mine)) model.blocks
+
+                                -- Neither follows the other any more
+                                , follows =
+                                    model.follows
+                                        |> SeqDict.update me (Maybe.map (List.filter ((/=) target)))
+                                        |> SeqDict.update target (Maybe.map (List.filter ((/=) me)))
+                            }
 
                     Nothing ->
                         model
@@ -1745,7 +1761,8 @@ challengeTtlMs =
 
 myChallenge : PlayerKey -> BackendModel -> Maybe ( String, Challenge )
 myChallenge key model =
-    SeqDict.toList model.challenges |> List.Extra.find (\( _, challenge ) -> challenge.from == key)
+    -- An invitation has no link to share
+    SeqDict.toList model.challenges |> List.Extra.find (\( _, challenge ) -> challenge.from == key && challenge.to == Nothing)
 
 
 {-| The challenge a friend accepted while its author was away, if that friend is still here and free. -}
@@ -1797,7 +1814,7 @@ createChallenge sessionId model0 =
                     { model2
                         | challenges =
                             SeqDict.insert code
-                                { from = key, fromName = (profileOf key model2).name, createdAt = model2.now, accepter = Nothing }
+                                { from = key, fromName = (profileOf key model2).name, createdAt = model2.now, accepter = Nothing, to = Nothing }
                                 model2.challenges
                     }
             in
@@ -1813,27 +1830,21 @@ cancelChallenge sessionId model =
     let
         key =
             keyOf sessionId model
+
+        ( mine, others ) =
+            SeqDict.partition (\_ challenge -> challenge.from == key) model.challenges
+
+        model2 =
+            { model | challenges = others }
+
+        -- Whoever was waiting for me, or was looking at my invitation
+        told challenge =
+            List.filterMap identity [ challenge.accepter, challenge.to ]
+                |> List.map (\player -> sendTo player (ChallengeToFrontend (ChallengeGone ChallengeExpired)) model2)
     in
-    case myChallenge key model of
-        Just ( code, challenge ) ->
-            let
-                model2 =
-                    { model | challenges = SeqDict.remove code model.challenges }
-            in
-            ( model2
-            , Command.batch
-                [ sendTo key (ChallengeToFrontend NoChallenge) model2
-                , case challenge.accepter of
-                    Just accepter ->
-                        sendTo accepter (ChallengeToFrontend (ChallengeGone ChallengeExpired)) model2
-
-                    Nothing ->
-                        Command.none
-                ]
-            )
-
-        Nothing ->
-            ( model, sendTo key (ChallengeToFrontend NoChallenge) model )
+    ( model2
+    , Command.batch (sendTo key (ChallengeToFrontend NoChallenge) model2 :: List.concatMap told (SeqDict.values mine))
+    )
 
 
 {-| A friend opened the link /d/CODE. -}
@@ -1859,6 +1870,10 @@ acceptChallenge sessionId rawCode model0 =
         Just challenge ->
             if challenge.from == key then
                 ( model, reply (MyChallenge code) )
+
+            else if challenge.to /= Nothing && challenge.to /= Just key then
+                -- An invitation meant for someone else
+                ( model, reply (ChallengeGone ChallengeExpired) )
 
             else if inLiveGame key model then
                 -- Already playing: the frontend shows that game (connected sends it)

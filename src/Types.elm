@@ -61,6 +61,7 @@ type Route
     | LeaderboardRoute
     | MyGamesRoute
     | ReplayRoute (Id GameId)
+    | FriendsRoute
 
 
 type GameResult
@@ -161,6 +162,9 @@ type alias FrontendModel =
     , adminShots : SeqDict Int String
     , myGames : Maybe (List GameSummary)
     , replay : ReplayPage
+    , friends : Maybe FriendsList
+    , friendSearch : String
+    , playersFound : List FriendRow
     }
 
 
@@ -510,6 +514,34 @@ type alias Challenge =
     , fromName : String
     , createdAt : Effect.Time.Posix
     , accepter : Maybe PlayerKey
+
+    -- An invitation: only this player may answer it (Friends.invite)
+    , to : Maybe PlayerKey
+    }
+
+
+{-| Where another player is, as their friends see it.
+-}
+type Presence
+    = PresenceOnline
+    | PresencePlaying
+    | PresenceAway
+
+
+{-| A player in the friends' lists or a search. `followed`: I follow them.
+-}
+type alias FriendRow =
+    { ref : String
+    , name : String
+    , rating : Rating
+    , presence : Presence
+    , followed : Bool
+    }
+
+
+type alias FriendsList =
+    { following : List FriendRow
+    , followers : List FriendRow
     }
 
 
@@ -519,11 +551,16 @@ type ChallengeView
     | JoiningChallenge String
     | WaitingFor String
     | ChallengeGone ChallengeProblem
+      -- I invited this player, no answer yet
+    | InvitedPlayer String
+      -- This player invites me: the challenge's code, their name
+    | InvitedBy String String
 
 
 type ChallengeProblem
     = ChallengeExpired
     | ChallengeBusy
+    | ChallengeDeclined
 
 
 type alias PlayerProfile =
@@ -732,6 +769,10 @@ type alias BackendModel =
 
     -- Newest first (History)
     , history : List GameRecord
+
+    -- Who each player follows, newest first (Friends), and when they last invited someone (ms)
+    , follows : SeqDict PlayerKey (List PlayerKey)
+    , invitedAt : SeqDict PlayerKey Int
     }
 
 
@@ -787,6 +828,12 @@ type FrontendMsg
     | ReplayGoTo ReplayStep
     | ReplayPlayPause
     | ReplayTick Effect.Time.Posix
+    | NavigateToFriends
+    | UpdateFriendSearch String
+    | FollowPlayer String Bool
+    | InvitePlayer String
+    | AcceptInvite String
+    | DeclineInvite String
     | LoadingComplete
     | KeyLeft
     | KeyRight
@@ -863,6 +910,11 @@ type ToBackend
     | RequestLeaderboardToBackend
     | RequestMyGamesToBackend
     | RequestReplayToBackend (Id GameId)
+    | FriendsToBackend
+    | SearchPlayersToBackend String
+    | FollowToBackend String Bool
+    | InviteToBackend String
+    | DeclineInviteToBackend String
     | RegisterPushToBackend String Language
     | CreateChallengeToBackend
     | CancelChallengeToBackend
@@ -880,6 +932,7 @@ type BackendMsg
     | ClientConnected SessionId ClientId
     | ClientDisconnected SessionId ClientId
     | BackendTick Effect.Time.Posix
+    | BotAcceptsDue String
     | BotMoveDue (Id GameId) Int
     | PushAnswered SessionId String (Maybe String)
     | FeedbackShotFetched ClientId Int (Result Effect.Http.Error String)
@@ -896,6 +949,8 @@ type ToFrontend
     | LeaderboardToFrontend Leaderboard
     | MyGamesToFrontend (List GameSummary)
     | ReplayToFrontend (Id GameId) (Maybe ReplayGame)
+    | FriendsToFrontend FriendsList
+    | PlayersFoundToFrontend String (List FriendRow)
     | ChallengeToFrontend ChallengeView
     | FeedbackSentToFrontend
     | AdminViewToFrontend AdminView
