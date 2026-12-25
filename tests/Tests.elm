@@ -14,6 +14,7 @@ import Effect.Test exposing (FileUpload(..), HttpResponse(..), MultipleFilesUplo
 import Effect.Time
 import Feedback
 import Expect
+import Friends
 import Frontend
 import GameLogic
 import History
@@ -52,6 +53,7 @@ suite =
         , describe "My games and replay" historyTests
         , describe "Game Center" achievementTests
         , describe "Experience and levels" levelTests
+        , describe "Friends" friendTests
         , describe "End to end" (List.map Effect.Test.toTest endToEndTests)
         ]
 
@@ -893,6 +895,16 @@ marksOnBoard wanted model =
             Err "no game on the phone"
 
 
+inOnlineGame : String -> FrontendModel -> Result String ()
+inOnlineGame who model =
+    case ( model.route, model.frontendGame, model.challenge ) of
+        ( GameRoute OnlineGameMode, Just (OnlineGame _), NoChallenge ) ->
+            Ok ()
+
+        _ ->
+            Err (who ++ " is not in the game")
+
+
 endToEndTests : List (Effect.Test.EndToEndTest ToBackend FrontendMsg FrontendModel ToFrontend BackendMsg BackendModel)
 endToEndTests =
     [ Effect.Test.start "A guest plays online against whoever comes: a bot after a few seconds"
@@ -1046,6 +1058,36 @@ endToEndTests =
                                         Err "no second game"
                             )
                        ]
+            )
+        ]
+    , Effect.Test.start "Find a player, challenge them, they accept and the game starts on both phones"
+        (Time.millisToPosix t0)
+        config
+        [ Effect.Test.connectFrontend 0
+            s0
+            "/"
+            phone
+            (\ana ->
+                [ ana.click 1500 (Dom.id "profile-chip")
+                , ana.input 100 (Dom.id "account-name") "Marion7"
+                , ana.input 100 (Dom.id "account-password") "secret1"
+                , ana.click 100 (Dom.id "account-submit")
+                , ana.checkModel 500 (checkMe (\me -> if me.name == "Marion7" then Ok () else Err "not registered"))
+                , Effect.Test.connectFrontend 0
+                    s1
+                    "/"
+                    phone
+                    (\bob ->
+                        [ bob.click 1500 (Dom.id "friends")
+                        , bob.input 300 (Dom.id "friend-search") "mario"
+                        , bob.click 500 (Dom.id "invite-players-found-0")
+                        , bob.checkModel 500 (\model -> if model.challenge == InvitedPlayer "Marion7" then Ok () else Err "the inviter does not wait")
+                        , ana.click 500 (Dom.id "invite-accept")
+                        , ana.checkModel 500 (inOnlineGame "the invited player")
+                        , bob.checkModel 100 (inOnlineGame "the inviter")
+                        ]
+                    )
+                ]
             )
         ]
     , Effect.Test.start "Create an account, log out, log back in"
@@ -1525,6 +1567,148 @@ achievementTests =
                 |> List.concatMap ids
                 |> List.filter (\id -> not (List.member id Achievements.all))
                 |> Expect.equal []
+    ]
+
+
+{-| Two guests who played each other, the first following the second. -}
+following : BackendModel
+following =
+    playOut 0 twoInAGame |> Friends.follow s0 (Ladder.refOf (GuestKey s1)) True |> drop
+
+
+friendTests : List Test
+friendTests =
+    let
+        s2 =
+            Effect.Lamdera.sessionIdFromString "session-friend-2"
+
+        names =
+            List.map .name
+
+        lists sessionId model =
+            Friends.list (Ladder.keyOf sessionId model) model
+
+        nameOf sessionId model =
+            (Ladder.myProfile sessionId model).name
+
+        invited =
+            following |> Friends.invite s0 (Ladder.refOf (GuestKey s1)) |> drop
+
+        botsHere model =
+            SeqDict.keys model.bots |> List.filter (\id -> Friends.presence (BotKey id) model == PresenceOnline)
+
+        withBots =
+            Ladder.tick (Effect.Time.millisToPosix (t0 + 1000)) twoConnected |> drop
+    in
+    [ test "I follow a player: they are in my list, I am in their followers, nobody had to accept" <|
+        \_ ->
+            ( (lists s0 following).following |> List.map (\row -> ( row.name, row.presence, row.followed ))
+            , (lists s1 following).followers |> List.map (\row -> ( row.name, row.presence, row.followed ))
+            )
+                |> Expect.equal
+                    ( [ ( nameOf s1 following, PresenceOnline, True ) ], [ ( nameOf s0 following, PresenceOnline, False ) ] )
+    , test "unfollowing empties both lists" <|
+        \_ ->
+            let
+                after =
+                    following |> Friends.follow s0 (Ladder.refOf (GuestKey s1)) False |> drop
+            in
+            ( (lists s0 after).following, (lists s1 after).followers, SeqDict.size after.follows ) |> Expect.equal ( [], [], 0 )
+    , test "an unknown reference, or my own, follows nobody" <|
+        \_ ->
+            following
+                |> Friends.follow s1 "nobody" True
+                |> drop
+                |> Friends.follow s1 (Ladder.refOf (GuestKey s1)) True
+                |> drop
+                |> lists s1
+                |> .following
+                |> Expect.equal []
+    , test "both make an account: the lists follow them" <|
+        \_ ->
+            let
+                after =
+                    following |> Accounts.register s0 "Charlon" "secret1" |> drop |> Accounts.register s1 "Marion7" "secret2" |> drop
+            in
+            ( names (lists s0 after).following, names (lists s1 after).followers ) |> Expect.equal ( [ "Marion7" ], [ "Charlon" ] )
+    , test "a deleted account leaves every list" <|
+        \_ ->
+            following
+                |> Accounts.register s1 "Marion7" "secret2"
+                |> drop
+                |> Accounts.delete s1 "secret2"
+                |> drop
+                |> (\after -> ( (lists s0 after).following, SeqDict.size after.follows ))
+                |> Expect.equal ( [], 0 )
+    , test "a block ends following, and refuses it" <|
+        \_ ->
+            let
+                after =
+                    following |> Ladder.block s1 (Ladder.refOf (GuestKey s0)) True |> drop
+            in
+            ( (lists s0 after).following
+            , after |> Friends.follow s0 (Ladder.refOf (GuestKey s1)) True |> drop |> lists s0 |> .following
+            )
+                |> Expect.equal ( [], [] )
+    , test "an account is found by a piece of its name, whatever the case, never myself" <|
+        \_ ->
+            let
+                after =
+                    twoConnected |> Accounts.register s1 "Marion7" "secret2" |> drop
+            in
+            ( Friends.search s0 "ARIO" after |> names, Friends.search s1 "marion7" after |> names, Friends.search s0 "m" after )
+                |> Expect.equal ( [ "Marion7" ], [], [] )
+    , test "an invitation is for one player, who starts an unrated game" <|
+        \_ ->
+            let
+                stranger =
+                    invited |> Ladder.acceptChallenge s2 (codeOf invited) |> drop
+
+                accepted =
+                    invited |> Ladder.acceptChallenge s1 (codeOf invited) |> drop
+            in
+            ( theGame stranger, theGame accepted |> Maybe.map .rated, SeqDict.size accepted.challenges )
+                |> Expect.equal ( Nothing, Just False, 0 )
+    , test "declined or cancelled, it is gone" <|
+        \_ ->
+            ( invited |> Friends.decline s1 (codeOf invited) |> drop |> .challenges |> SeqDict.size
+            , invited |> Ladder.cancelChallenge s0 |> drop |> .challenges |> SeqDict.size
+            , invited |> Friends.decline s2 (codeOf invited) |> drop |> .challenges |> SeqDict.size
+            )
+                |> Expect.equal ( 0, 0, 1 )
+    , test "some bots are there, most are not, and not the same ones all day" <|
+        \_ ->
+            let
+                hour n =
+                    botsHere (at (n * 3600 * 1000) withBots)
+
+                share =
+                    List.length (hour 5) * 100 // max 1 (SeqDict.size withBots.bots)
+            in
+            Expect.all
+                [ \_ -> Expect.atLeast 4 share
+                , \_ -> Expect.atMost 30 share
+                , \_ -> Expect.notEqual (hour 5) (hour 9)
+                ]
+                ()
+    , test "a bot that is there takes the invitation; once cancelled, it does not" <|
+        \_ ->
+            case botsHere (at (5 * 3600 * 1000) withBots) of
+                botId :: _ ->
+                    let
+                        asked =
+                            at (5 * 3600 * 1000) withBots |> Friends.invite s0 (Ladder.refOf (BotKey botId)) |> drop
+
+                        code =
+                            codeOf asked
+                    in
+                    ( asked |> Friends.botAccepts code |> drop |> theGame |> Maybe.map .rated
+                    , asked |> Ladder.cancelChallenge s0 |> drop |> Friends.botAccepts code |> drop |> theGame
+                    )
+                        |> Expect.equal ( Just False, Nothing )
+
+                [] ->
+                    Expect.fail "no bot there"
     ]
 
 

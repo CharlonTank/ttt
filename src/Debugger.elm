@@ -131,6 +131,9 @@ routeToString route =
         MyGamesRoute ->
             "MyGamesRoute"
 
+        FriendsRoute ->
+            "FriendsRoute"
+
         ReplayRoute _ ->
             "ReplayRoute"
 

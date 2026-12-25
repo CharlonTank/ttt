@@ -78,6 +78,25 @@ type alias Translation =
     , gameAborted : String
     , gameAbortedNote : String
     , challengeFriend : String
+    , friends : String
+    , searchPlayer : String
+    , playersFound : String
+    , nobodyFound : String
+    , noFriendsYet : String
+    , youFollow : String
+    , followYou : String
+    , presenceOnline : String
+    , presencePlaying : String
+    , presenceAway : String
+    , follow : String
+    , unfollow : String
+    , invite : String
+    , invitedTitle : String
+    , invitedWait : String
+    , invitesYou : String
+    , acceptInvite : String
+    , declineInvite : String
+    , inviteDeclined : String
     , challengeTitle : String
     , challengeExplain : String
     , challengeShare : String
@@ -264,6 +283,25 @@ translations lang =
             , gameAborted = "Partie annulée"
             , gameAbortedNote = "Abandon avant le 4e coup : rien ne change au classement."
             , challengeFriend = "Défier un ami"
+            , friends = "Amis"
+            , searchPlayer = "Chercher un joueur"
+            , playersFound = "Joueurs trouvés"
+            , nobodyFound = "Personne à ce nom."
+            , noFriendsYet = "Tu ne suis personne pour l'instant. Cherche un pseudo, ou touche le nom d'un adversaire, puis « Suivre »."
+            , youFollow = "Tu suis"
+            , followYou = "Te suivent"
+            , presenceOnline = "en ligne"
+            , presencePlaying = "en partie"
+            , presenceAway = "absent"
+            , follow = "Suivre"
+            , unfollow = "Ne plus suivre"
+            , invite = "Défier"
+            , invitedTitle = "Défi envoyé"
+            , invitedWait = "On attend sa réponse. Reste dans le jeu, la partie démarre toute seule."
+            , invitesYou = "te défie !"
+            , acceptInvite = "Jouer"
+            , declineInvite = "Pas maintenant"
+            , inviteDeclined = "Pas dispo pour jouer maintenant."
             , challengeTitle = "Défie un ami"
             , challengeExplain = "Envoie-lui ce lien : la partie commence dès qu'il l'ouvre. Partie amicale, sans classement."
             , challengeShare = "Partager le lien"
@@ -446,6 +484,25 @@ translations lang =
             , gameAborted = "Game aborted"
             , gameAbortedNote = "Left before the 4th move: no rating change."
             , challengeFriend = "Challenge a friend"
+            , friends = "Friends"
+            , searchPlayer = "Find a player"
+            , playersFound = "Players found"
+            , nobodyFound = "Nobody by that name."
+            , noFriendsYet = "You don't follow anyone yet. Search for a name, or tap an opponent's name, then \"Follow\"."
+            , youFollow = "You follow"
+            , followYou = "Following you"
+            , presenceOnline = "online"
+            , presencePlaying = "in a game"
+            , presenceAway = "away"
+            , follow = "Follow"
+            , unfollow = "Unfollow"
+            , invite = "Challenge"
+            , invitedTitle = "Challenge sent"
+            , invitedWait = "Waiting for an answer. Stay in the game: it starts by itself."
+            , invitesYou = "challenges you!"
+            , acceptInvite = "Play"
+            , declineInvite = "Not now"
+            , inviteDeclined = "Can't play right now."
             , challengeTitle = "Challenge a friend"
             , challengeExplain = "Send them this link: the game starts as soon as they open it. A friendly game, unrated."
             , challengeShare = "Share the link"

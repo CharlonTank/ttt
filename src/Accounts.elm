@@ -46,6 +46,7 @@ import Effect.Http
 import Effect.Lamdera exposing (SessionId)
 import Effect.Time
 import Env
+import Friends
 import History
 import Json.Decode as D
 import Json.Encode as E
@@ -354,6 +355,7 @@ carryGuest : SessionId -> String -> BackendModel -> BackendModel
 carryGuest sessionId accountId model =
     { model | history = History.rekey (GuestKey sessionId) (AccountKey accountId) model.history }
         |> carryBlocks sessionId accountId
+        |> Friends.carry (GuestKey sessionId) (AccountKey accountId)
 
 
 {-| The players I blocked as a guest stay blocked once I sign in. -}
@@ -442,6 +444,7 @@ erase sessionId accountId account model =
                         , appleIds = SeqDict.filter (\_ id -> id /= accountId) model.appleIds
                     }
                     devices
+                    |> Friends.forget (AccountKey accountId)
                     |> clearFailures account.profile.name
         in
         ( model1
@@ -694,6 +697,7 @@ takeApple op sessionId sub accountId emptyId empty model =
                 , history = History.rekey (AccountKey emptyId) (AccountKey accountId) model.history
                 , appleIds = SeqDict.insert sub accountId model.appleIds
             }
+                |> Friends.carry (AccountKey emptyId) (AccountKey accountId)
                 |> clearFailures empty.profile.name
     in
     ( model1
