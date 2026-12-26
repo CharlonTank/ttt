@@ -71,7 +71,11 @@ def tap(n):
 
 
 def launch():
+    """Opens the app and waits until the home screen can be touched: for its first second it is under the opening
+    screen, already in the accessibility tree but out of a finger's reach."""
     adb("shell", "am", "start", "-W", "-n", f"{PKG}/.MainActivity")
+    wait(PLAY, 120, "home screen")
+    time.sleep(3)
 
 
 PLAY = r"^(Play|Jouer)$"
