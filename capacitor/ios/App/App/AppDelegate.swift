@@ -77,6 +77,12 @@ class MorpionBridgeViewController: CAPBridgeViewController {
     /// Without the argument (every real launch) nothing of this runs.
     override open func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        // The iPhone test (tests/iphone/run.sh) also asks for the app's own copy with the network on
+        if ProcessInfo.processInfo.arguments.contains("-MorpionOwnCopy") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+                _ = (self?.bridge?.plugin(withName: "OfflineGame") as? OfflineGamePlugin)?.showCopy()
+            }
+        }
         guard ProcessInfo.processInfo.arguments.contains("-MorpionFakeShake"), fakeShakes == nil else { return }
         fakeShakes = Timer.scheduledTimer(withTimeInterval: 6, repeats: true) { [weak self] _ in
             self?.bridge?.webView?.evaluateJavaScript(MorpionBridgeViewController.fakeShake)
@@ -245,14 +251,19 @@ public class OfflineGamePlugin: CAPPlugin, CAPBridgedPlugin {
     private var shownAt = Date.distantPast
 
     override public func shouldOverrideLoad(_ navigationAction: WKNavigationAction) -> NSNumber? {
-        guard let bridge = bridge, let asked = navigationAction.request.url, asked == bridge.config.errorPathURL,
-              Date().timeIntervalSince(shownAt) > 3,
+        guard let asked = navigationAction.request.url, asked == bridge?.config.errorPathURL,
+              Date().timeIntervalSince(shownAt) > 3, showCopy() else { return nil }
+        return true
+    }
+
+    func showCopy() -> Bool {
+        guard let bridge = bridge,
               let file = Bundle.main.url(forResource: "game", withExtension: "html", subdirectory: "public"),
-              let game = try? String(contentsOf: file, encoding: .utf8) else { return nil }
+              let game = try? String(contentsOf: file, encoding: .utf8) else { return false }
         shownAt = Date()
         let site = URLRequest(url: bridge.config.serverURL)
         DispatchQueue.main.async { [weak self] in
-            CAPLog.print("[OfflineGame] the site can't be reached: the app's own copy")
+            CAPLog.print("[OfflineGame] the app's own copy")
             _ = self?.bridge?.webView?.loadSimulatedRequest(site, responseHTML: game)
         }
         return true

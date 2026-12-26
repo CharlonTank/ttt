@@ -37,13 +37,15 @@ xcrun simctl install "$UDID" "$DD/Build/Products/Release-iphonesimulator/App.app
 echo "[iphone] app installed"
 
 # The app opened with its console in LOG, and left open; `heard LOG PATTERN SECONDS` waits for a line of it
-open_app() {
-  : > "$1"
-  xcrun simctl launch --console-pty --terminate-running-process "$UDID" app.charlon.morpion > "$1" 2>&1 < /dev/null &
+open_app() {  # LOG [the app's arguments]
+  local log=$1; shift; : > "$log"
+  xcrun simctl launch --console-pty --terminate-running-process "$UDID" app.charlon.morpion "$@" > "$log" 2>&1 < /dev/null &
   CONSOLE=$!
 }
 heard() { for i in $(seq "$3"); do grep -q -E "$2" "$1" && return 0; sleep 1; done; return 1; }
 told() { tr -d '\r' < "$1" | grep -E "Loading app|WebView|OfflineGame|\[copy\]|\] connected|rror" | cut -c1-220 | uniq | head -25 | sed "s/^/[iphone] $2: /" || true; }
+# The same, counting only what the app's own copy says once it shows
+copy_heard() { for i in $(seq "$3"); do sed -n '/\[OfflineGame\]/,$p' "$1" | grep -q -E "$2" && return 0; sleep 1; done; return 1; }
 status=0
 
 # With internet, the site's own page and never the app's copy
@@ -53,12 +55,20 @@ heard $ONLINE "\] connected" 90 || { echo "[iphone] FAIL: opened with internet, 
 told $ONLINE "opened with internet"
 if grep -q OfflineGame $ONLINE; then echo "[iphone] FAIL: the app showed its own copy although the site answers"; status=1; fi
 xcrun simctl terminate "$UDID" app.charlon.morpion 2>/dev/null || true
+# The copy itself, with the network on: it must find the server
+OWN=/tmp/morpion-iphone-own.log
+open_app $OWN -MorpionOwnCopy
+if copy_heard $OWN "\] connected" 60; then echo "[iphone] the copy, network on: connected"
+else echo "[iphone] FAIL: the copy does not connect, although the network never went away"; status=1; fi
+told $OWN "the copy, network on"
+xcrun simctl terminate "$UDID" app.charlon.morpion 2>/dev/null || true
 
 P=/tmp/morpion-iphone-proj
 rm -rf "$P" /tmp/morpion-iphone-test.xcresult && mkdir -p "$P"
 cp "$HERE/project.yml" "$HERE/SmokeTests.swift" "$P/"
 (cd "$P" && xcodegen generate --spec project.yml --project . > /dev/null)
-xcodebuild test -project "$P/MorpionSmoke.xcodeproj" -scheme MorpionSmoke -destination "id=$UDID" \
+: "${COPY_ONLY:=false}"  # true: only the app's own copy (a short run, while working on it)
+[ "$COPY_ONLY" = true ] || xcodebuild test -project "$P/MorpionSmoke.xcodeproj" -scheme MorpionSmoke -destination "id=$UDID" \
   -derivedDataPath "$DD-tests" -resultBundlePath /tmp/morpion-iphone-test.xcresult CODE_SIGNING_ALLOWED=NO \
   -skip-testing:MorpionSmoke/SmokeTests/testOfflineGameOpens \
   -skip-testing:MorpionSmoke/SmokeTests/testServerIsBack 2>&1 |
@@ -78,20 +88,25 @@ fresh_app() {
   xcrun simctl uninstall "$UDID" app.charlon.morpion
   xcrun simctl install "$UDID" "$DD/Build/Products/Release-iphonesimulator/App.app"
 }
-RESULTS=test
+RESULTS=test; [ "$COPY_ONLY" = true ] && RESULTS=
 if [ "${CI:-}" = true ]; then
-  RESULTS="test offline first back"
-  GATEWAY=$(route -n get default | awk '/gateway:/ {print $2}')
-  [ -n "$GATEWAY" ] || { echo "[iphone] no default route to take away"; exit 1; }
-  network_back() { sudo route -n add default "$GATEWAY" > /dev/null 2>&1 || true; }
+  # The network service is switched off as in the Mac's settings, so that iOS is told, as in airplane mode
+  CARD=$(route -n get default | awk '/interface:/ {print $2}')
+  SERVICE=$(networksetup -listnetworkserviceorder | awk -v d="Device: $CARD)" 'index($0, d) {print before} {before = $0}' | sed 's/^([0-9*]*) //')
+  [ -n "$SERVICE" ] || { echo "[iphone] no network service for « $CARD »"; networksetup -listnetworkserviceorder; exit 1; }
+  network_back() { sudo networksetup -setnetworkserviceenabled "$SERVICE" on > /dev/null 2>&1 || true; }
   trap network_back EXIT
   (sleep 300; network_back) > /dev/null 2>&1 &
-  sudo route -n delete default > /dev/null
+  sudo networksetup -setnetworkserviceenabled "$SERVICE" off
+  sleep 3
   curl -s -o /dev/null --max-time 5 https://morpion.lamdera.app/ && { echo "[iphone] the site still answers: nothing to test offline"; exit 1; }
-  echo "[iphone] network cut"
-  offline_test offline testOfflineGameOpens
-  fresh_app
-  offline_test first testOfflineGameOpens
+  echo "[iphone] network cut ($SERVICE, $CARD)"
+  if [ "$COPY_ONLY" != true ]; then
+    RESULTS="$RESULTS offline first back"
+    offline_test offline testOfflineGameOpens
+    fresh_app
+    offline_test first testOfflineGameOpens
+  fi
   fresh_app
   # Never opened before, without internet; the network comes back while it is open
   BACK=/tmp/morpion-iphone-reopen.log
@@ -102,11 +117,19 @@ if [ "${CI:-}" = true ]; then
   until curl -s -o /dev/null --max-time 5 https://morpion.lamdera.app/; do sleep 1; done
   echo "[iphone] network back"
   t=$SECONDS
-  if heard $BACK "\] connected" 60; then echo "[iphone] the copy found the server again after $((SECONDS - t)) s"
+  if copy_heard $BACK "\] connected" 60; then echo "[iphone] the copy found the server again after $((SECONDS - t)) s"
   else echo "[iphone] FAIL: the network is back, the copy did not connect"; status=1; fi
   told $BACK "network cut then back"
-  offline_test back testServerIsBack
-  kill -0 $CONSOLE 2>/dev/null || { echo "[iphone] FAIL: the app was closed meanwhile, its return proves nothing"; status=1; }
+  if [ "$COPY_ONLY" != true ]; then
+    offline_test back testServerIsBack
+    kill -0 $CONSOLE 2>/dev/null || { echo "[iphone] FAIL: the app was closed meanwhile, its return proves nothing"; status=1; }
+  fi
+  # The same app closed and opened again: the site's page. If that fails too, iOS itself has not seen the network return
+  AGAIN=/tmp/morpion-iphone-again.log
+  open_app $AGAIN
+  heard $AGAIN "\] connected" 60 || { echo "[iphone] FAIL: opened again with the network back, the page never connected"; status=1; }
+  told $AGAIN "opened again"
+  xcrun simctl terminate "$UDID" app.charlon.morpion 2>/dev/null || true
 fi
 rm -rf /tmp/morpion-iphone-shots && mkdir -p /tmp/morpion-iphone-shots
 for result in $RESULTS; do

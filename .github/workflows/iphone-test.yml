@@ -9,6 +9,11 @@ name: iPhone test
 
 on:
   workflow_dispatch:
+    inputs:
+      copy_only:
+        description: "Only the app's own copy of the game (short run)"
+        type: boolean
+        default: false
   workflow_call:
 
 jobs:
@@ -29,6 +34,8 @@ jobs:
           cd capacitor && npm ci --no-audit --no-fund
 
       - name: Test
+        env:
+          COPY_ONLY: ${{ inputs.copy_only || false }}
         run: capacitor/tests/iphone/run.sh
 
       - name: Result
