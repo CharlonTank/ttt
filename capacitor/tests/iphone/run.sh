@@ -31,6 +31,15 @@ xcrun simctl terminate "$UDID" app.charlon.morpion 2>/dev/null || true
 xcrun simctl install "$UDID" "$DD/Build/Products/Release-iphonesimulator/App.app"
 echo "[iphone] app installed"
 
+# With internet, the site's own page and never the app's copy: what the app says of its first opening
+rm -f /tmp/morpion-iphone-app.log
+xcrun simctl launch --terminate-running-process --stdout=/tmp/morpion-iphone-app.log --stderr=/tmp/morpion-iphone-app.err "$UDID" app.charlon.morpion > /dev/null
+for i in $(seq 40); do grep -q -E "WebView loaded|OfflineGame|WebView failed" /tmp/morpion-iphone-app.log 2>/dev/null && break; sleep 1; done
+sleep 3
+grep -E "Loading app|WebView|Error|OfflineGame" /tmp/morpion-iphone-app.log | cut -c1-200 | sed 's/^/[iphone] first opening, with internet: /' || true
+COPY_ONLINE=0; grep -q OfflineGame /tmp/morpion-iphone-app.log && COPY_ONLINE=1
+xcrun simctl terminate "$UDID" app.charlon.morpion 2>/dev/null || true
+
 P=/tmp/morpion-iphone-proj
 rm -rf "$P" /tmp/morpion-iphone-test.xcresult && mkdir -p "$P"
 cp "$HERE/project.yml" "$HERE/SmokeTests.swift" "$P/"
@@ -83,6 +92,7 @@ if [ "${CI:-}" = true ]; then
 fi
 rm -rf /tmp/morpion-iphone-shots && mkdir -p /tmp/morpion-iphone-shots
 status=0
+[ $COPY_ONLINE = 0 ] || { echo "[iphone] FAIL: the app showed its own copy although the site answers"; status=1; }
 for result in $RESULTS; do
   R=/tmp/morpion-iphone-$result.xcresult
   D=/tmp/morpion-iphone-shots/$result; mkdir -p "$D"

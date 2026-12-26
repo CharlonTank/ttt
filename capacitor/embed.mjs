@@ -76,8 +76,22 @@ const versionHere = `(function () {
       else if (live && document.getElementById('gameWithBot')) location.replace('/');
     }).catch(function () {}).then(function () { looking = false; });
   }
+  // Until then, a connection that closes at once without leaving the page (Safari throws on a made-up address)
+  function closed(url) {
+    var socket = new EventTarget();
+    Object.assign(socket, { url: url, readyState: 0, binaryType: 'blob', bufferedAmount: 0, send: function () {}, close: function () {} });
+    setTimeout(function () {
+      socket.readyState = 3;
+      ['error', 'close'].forEach(function (what) {
+        var event = what === 'close' ? new CloseEvent('close', { code: 1006, wasClean: false }) : new Event('error');
+        if (typeof socket['on' + what] === 'function') socket['on' + what](event);
+        socket.dispatchEvent(event);
+      });
+    }, 20);
+    return socket;
+  }
   function Gate(url, protocols) {
-    if (!same) { look(); url = 'wss://localhost:9/'; }
+    if (!same) { look(); return closed(url); }
     return protocols === undefined ? new Socket(url) : new Socket(url, protocols);
   }
   Gate.prototype = Socket.prototype;

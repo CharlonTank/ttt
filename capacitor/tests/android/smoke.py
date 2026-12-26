@@ -23,6 +23,7 @@ PKG = "app.charlon.morpion"
 ACCEPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../scripts/sentinelle/accept-challenge.mjs")
 os.makedirs(OUT, exist_ok=True)
 last_xml = ""
+unread = []  # what uiautomator said instead of the screen
 
 
 def adb(*args, check=True):
@@ -39,6 +40,7 @@ def nodes():
     raw = adb("exec-out", "uiautomator", "dump", "/dev/tty", check=False)
     start, end = raw.find("<?xml"), raw.rfind("</hierarchy>")
     if start < 0 or end < 0:
+        unread.append(raw.strip()[:120])
         return []
     last_xml = raw[start:end + len("</hierarchy>")]
     return list(ET.fromstring(last_xml).iter("node"))
@@ -62,7 +64,7 @@ def wait(pattern, timeout=60, what=None):
     with open(f"{OUT}/last-screen.xml", "w") as f:
         f.write(last_xml)
     shot("failure")
-    raise SystemExit(f"[android] FAIL: no {what or pattern} after {timeout}s (see last-screen.xml)")
+    raise SystemExit(f"[android] FAIL: no {what or pattern} after {timeout}s (see last-screen.xml; {len(unread)} unread screens, the last: {unread[-1:]})")
 
 
 def tap(n):

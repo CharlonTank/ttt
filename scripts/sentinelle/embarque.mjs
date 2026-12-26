@@ -8,12 +8,13 @@
 // --old: as if the site had moved on since the app was built. The game goes on when the network is back, and the
 // site's own page opens once the player is on the home screen again.
 //
-// In Chrome; Safari's engine opens it in the iPhone test (capacitor/tests/iphone/run.sh).
+// In Chrome; in Safari's engine, the iPhone's, with SAFARI=an executable and PLAYWRIGHT=the folder of the Playwright it
+// goes with (on the PC: ~/.local/share/morpion-deploy/safari/copie.sh runs both browsers, both cases).
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
+import { createRequire } from 'node:module';
 
 const args = process.argv.slice(2);
 const SHOTS = args.includes('--shots') ? args[args.indexOf('--shots') + 1] : '';
@@ -25,7 +26,11 @@ const html = OLD ? file.replace(/(window\.morpionCopy = )"\w+"/, '$1"OLDCOPY"') 
 // The PC's headless Chrome, as in sentinelle.mjs
 const pcChrome = join(homedir(), '.cache/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell');
 const executablePath = process.env.CHROME_PATH || (existsSync(pcChrome) ? pcChrome : undefined);
-const browser = await chromium.launch({ args: ['--mute-audio'], ...(executablePath ? { executablePath } : {}) });
+const { chromium, webkit } = createRequire(process.env.PLAYWRIGHT || import.meta.url)(process.env.PLAYWRIGHT ? 'playwright-core' : 'playwright');
+const SAFARI = process.env.SAFARI;
+const browser = SAFARI
+  ? await webkit.launch({ executablePath: SAFARI })
+  : await chromium.launch({ args: ['--mute-audio'], ...(executablePath ? { executablePath } : {}) });
 const context = await browser.newContext({ viewport: { width: 402, height: 874 }, locale: 'en-US', hasTouch: true });
 const page = await context.newPage();
 let cut = true;
@@ -46,7 +51,7 @@ await page.routeWebSocket(/\/_w/, (ws) => {
   ws.onMessage((m) => server.send(m));
   server.onMessage((m) => (heard++, ws.send(m)));
 });
-const shot = async (name) => SHOTS && (await page.screenshot({ path: join(SHOTS, `copy-${name}.png`) }));
+const shot = async (name) => SHOTS && (await page.screenshot({ path: join(SHOTS, `copy-${SAFARI ? 'safari-' : ''}${name}.png`) }));
 const until = async (what, fn, ms) => {
   for (const end = Date.now() + ms; Date.now() < end; await page.waitForTimeout(200)) {
     const v = await fn().catch(() => null);
@@ -96,9 +101,9 @@ try {
     await until("on the home screen, the site's own page never opened", () => page.evaluate(() => !window.samePage && !window.morpionCopy && !!document.getElementById('gameWithBot')), 20000);
     await until("the site's own page never heard the server", async () => heard > 0, 20000);
   }
-  console.log(`[copy${OLD ? ', older than the site' : ''}] OK: 5 moves against the bot without internet, then the server is back and the game goes on; copy ${copy} at ${address}; page errors: ${errors.join(' | ') || 'none'}`);
+  console.log(`[copy${SAFARI ? ' in Safari' : ''}${OLD ? ', older than the site' : ''}] OK: 5 moves against the bot without internet, then the server is back and the game goes on; copy ${copy} at ${address}; page errors: ${errors.join(' | ') || 'none'}`);
 } catch (e) {
-  console.log(`[copy] FAILED: ${e.message}; page errors: ${errors.join(' | ') || 'none'}; asked: ${[...new Set(asked)].join(' ')}`);
+  console.log(`[copy${SAFARI ? ' in Safari' : ''}${OLD ? ', older than the site' : ''}] FAILED: ${e.message}; page errors: ${errors.join(' | ') || 'none'}; asked: ${[...new Set(asked)].join(' ')}`);
   process.exitCode = 1;
 } finally {
   await browser.close();
