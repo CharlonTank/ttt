@@ -31,15 +31,21 @@ const SAFARI = process.env.SAFARI;
 const browser = SAFARI
   ? await webkit.launch({ executablePath: SAFARI })
   : await chromium.launch({ args: ['--mute-audio'], ...(executablePath ? { executablePath } : {}) });
-const context = await browser.newContext({ viewport: { width: 402, height: 874 }, locale: 'en-US', hasTouch: true });
+const context = await browser.newContext({ viewport: { width: 402, height: 874 }, locale: 'en-US', hasTouch: true, serviceWorkers: 'block' });
 const page = await context.newPage();
+if (process.env.TALK) page.on('console', (m) => console.log('  >', ((Date.now() - began) / 1000).toFixed(1), m.text().slice(0, 160)));
+const began = Date.now();
 let cut = true;
 const asked = [], errors = [];
 page.on('pageerror', (e) => errors.push(String(e)));
-let served = false;
+let served = false, opened = 0;
 await page.route('**/*', (route) => {
   const url = route.request().url();
   if (!served && url === SITE) return (served = true), route.fulfill({ contentType: 'text/html; charset=utf-8', body: html });
+  if (!cut && url === SITE && route.request().isNavigationRequest()) {
+    opened++; // a slow network: the copy must wait for the site's page, not ask for it again
+    return void setTimeout(() => route.continue().catch(() => {}), 7000);
+  }
   if (!cut) return route.continue();
   if (!/^(data|blob):/.test(url)) asked.push(url);
   if (url === SITE && asked.length % 2) return; // one question in two never gets an answer: the next ones must still leave
@@ -101,6 +107,7 @@ try {
     await page.getByRole('button', { name: /^back$/i }).tap(); // the choice of the bot's level, then home
     await until("on the home screen, the site's own page never opened", () => page.evaluate(() => !window.samePage && !window.morpionCopy && !!document.getElementById('gameWithBot')), 20000);
     await until("the site's own page never heard the server", async () => heard > 0, 20000);
+    if (opened !== 1) throw new Error(`the site's page was asked for ${opened} times`);
   }
   console.log(`[copy${SAFARI ? ' in Safari' : ''}${OLD ? ', older than the site' : ''}] OK: 5 moves against the bot without internet, then the server is back and the game goes on; copy ${copy} at ${address}; page errors: ${errors.join(' | ') || 'none'}`);
 } catch (e) {

@@ -77,9 +77,10 @@ class MorpionBridgeViewController: CAPBridgeViewController {
     /// Without the argument (every real launch) nothing of this runs.
     override open func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        // The iPhone test (tests/iphone/run.sh) also asks for the app's own copy with the network on
+        // The iPhone test (tests/iphone/run.sh) also asks for the app's own copy with the network on:
+        // -MorpionOwnCopy SECONDS after the opening
         if ProcessInfo.processInfo.arguments.contains("-MorpionOwnCopy") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + UserDefaults.standard.double(forKey: "MorpionOwnCopy")) { [weak self] in
                 _ = (self?.bridge?.plugin(withName: "OfflineGame") as? OfflineGamePlugin)?.showCopy()
             }
         }
@@ -242,7 +243,7 @@ public class GameCenterPlugin: CAPPlugin, CAPBridgedPlugin {
 /// The game without internet, even the first time the app is opened (Charles, 26/12/2026). When the site can't be
 /// reached and its service worker has kept nothing, Capacitor goes to offline.html (« No connection »): the copy of
 /// the game inside the app (www/game.html, made by capacitor/embed.mjs) is shown instead, under the site's address.
-/// If the copy is missing or fails to open, offline.html shows as before.
+/// If the copy is missing, offline.html shows as before.
 @objc(OfflineGamePlugin)
 public class OfflineGamePlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "OfflineGamePlugin"
@@ -251,9 +252,11 @@ public class OfflineGamePlugin: CAPPlugin, CAPBridgedPlugin {
     private var shownAt = Date.distantPast
 
     override public func shouldOverrideLoad(_ navigationAction: WKNavigationAction) -> NSNumber? {
-        guard let asked = navigationAction.request.url, asked == bridge?.config.errorPathURL,
-              Date().timeIntervalSince(shownAt) > 3, showCopy() else { return nil }
-        return true
+        guard let asked = navigationAction.request.url, asked == bridge?.config.errorPathURL else { return nil }
+        // The copy has just been shown: what failed is the site's page it interrupted (a slow network), not the copy,
+        // which « No connection » must not replace
+        if Date().timeIntervalSince(shownAt) < 3 { return true }
+        return showCopy() ? true : nil
     }
 
     func showCopy() -> Bool {

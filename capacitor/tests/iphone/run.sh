@@ -57,10 +57,19 @@ if grep -q OfflineGame $ONLINE; then echo "[iphone] FAIL: the app showed its own
 xcrun simctl terminate "$UDID" app.charlon.morpion 2>/dev/null || true
 # The copy itself, with the network on: it must find the server
 OWN=/tmp/morpion-iphone-own.log
-open_app $OWN -MorpionOwnCopy
+open_app $OWN -MorpionOwnCopy 10
 if copy_heard $OWN "\] connected" 60; then echo "[iphone] the copy, network on: connected"
 else echo "[iphone] FAIL: the copy does not connect, although the network never went away"; status=1; fi
 told $OWN "the copy, network on"
+xcrun simctl terminate "$UDID" app.charlon.morpion 2>/dev/null || true
+# Shown while the site's page is still on its way (a slow network): that page's interruption is no reason for
+# « No connection » to take the copy's place (it did on GitHub on 26/12/2026)
+EARLY=/tmp/morpion-iphone-early.log
+open_app $EARLY -MorpionOwnCopy 0
+if copy_heard $EARLY "\] connected" 60; then echo "[iphone] the copy, shown before the site's page: connected"
+else echo "[iphone] FAIL: the copy, shown before the site's page, does not connect"; status=1; fi
+grep -q -E "error -999" $EARLY || echo "[iphone] note: nothing was interrupted this time"
+told $EARLY "the copy, before the site"
 xcrun simctl terminate "$UDID" app.charlon.morpion 2>/dev/null || true
 
 P=/tmp/morpion-iphone-proj

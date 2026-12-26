@@ -66,9 +66,10 @@ const soundsHere = `(function () {
 // the site still serves this very script; otherwise it stays offline while a game is on, and leaves for the site as
 // soon as the home screen shows.
 const versionHere = `(function () {
-  var Socket = window.WebSocket, ask = window.fetch, same = false, looking = false;
+  var Socket = window.WebSocket, ask = window.fetch, same = false, looking = false, leaving = 0;
   function look() {
-    if (same || looking) return;
+    // On its way to the site's page, however slow: asking for it again would interrupt it
+    if (same || looking || Date.now() - leaving < 20000) return;
     looking = true;
     // A question left without an answer must not hold back the next ones
     var stop = new AbortController(), late = setTimeout(function () { stop.abort(); }, 8000);
@@ -76,7 +77,7 @@ const versionHere = `(function () {
       var live = (/\\/frontend\\.([A-Za-z0-9]+)\\.js/.exec(page) || [])[1];
       if (live) console.log('[copy] the site answers with ' + live + ', this copy is ' + window.morpionCopy);
       if (live === window.morpionCopy) same = true;
-      else if (live && document.getElementById('gameWithBot')) location.replace('/');
+      else if (live && document.getElementById('gameWithBot')) { leaving = Date.now(); location.replace('/'); }
     }).catch(function (e) { console.log('[copy] no site yet: ' + e); }).then(function () { clearTimeout(late); looking = false; });
   }
   // Until then, a connection that closes at once without leaving the page (Safari throws on a made-up address)
