@@ -89,14 +89,16 @@ OFFLINE = r"^(Play offline with a friend|Jouer hors ligne avec un ami)$"
 
 def airplane(on):
     adb("shell", "cmd", "connectivity", "airplane-mode", "enable" if on else "disable")
-    end = time.time() + 40
-    while time.time() < end:
-        reached = subprocess.run(["adb", "shell", "ping", "-c", "1", "-W", "2", "1.1.1.1"], capture_output=True).returncode == 0
-        routes = "default" in adb("shell", "ip", "route", "show", "table", "all", check=False)
-        if (on and not reached and not routes) or (not on and (reached or routes)):
+    seen = ""
+    for _ in range(60):
+        found = re.search(r"Active default network: *(\w+)", adb("shell", "dumpsys", "connectivity", check=False))
+        seen = found.group(1) if found else "?"
+        if seen != "?" and (seen == "none") == on:
+            print(f"[android] airplane mode {'on' if on else 'off'}, network in use: {seen}", flush=True)
             return
         time.sleep(1)
-    raise SystemExit(f"[android] FAIL: airplane mode {'on' if on else 'off'} had no effect")
+    shot("failure")
+    raise SystemExit(f"[android] FAIL: airplane mode {'on' if on else 'off'}, but the network in use is {seen}")
 
 
 airplane(True)
