@@ -7,11 +7,33 @@ exports.init = async function (app) {
   const num = (key) => Number(localStorage.getItem(key) || '0') || 0;
   let listening = false;
 
+  // Signing up for notifications needs the network. Refused without it (the app also opens in airplane mode), it is
+  // asked again when the network is back, and from time to time in case the phone does not say so.
+  let signedUp = false;
+  let retry = 0;
+  let retryIn = 30000;
+  const register = () => {
+    clearTimeout(retry);
+    cap.nativePromise('PushNotifications', 'register').catch((e) => console.log('[native] push register failed', e));
+  };
+
   function listen() {
     if (listening) return;
     listening = true;
-    cap.addListener('PushNotifications', 'registration', (t) => send({ kind: 'pushToken', token: String((t && t.value) || '') }));
-    cap.addListener('PushNotifications', 'registrationError', (e) => console.log('[native] push registration error', e));
+    cap.addListener('PushNotifications', 'registration', (t) => {
+      signedUp = true;
+      clearTimeout(retry);
+      send({ kind: 'pushToken', token: String((t && t.value) || '') });
+    });
+    cap.addListener('PushNotifications', 'registrationError', (e) => {
+      console.log('[native] push registration error', e);
+      clearTimeout(retry);
+      retry = setTimeout(register, retryIn);
+      retryIn = Math.min(retryIn * 2, 3600000);
+    });
+    window.addEventListener('online', () => {
+      if (!signedUp) register();
+    });
     // A tapped notification: the app opens (or comes back) on the site, which reconnects by itself
     cap.addListener('PushNotifications', 'pushNotificationActionPerformed', (a) => {
       const data = (a && a.notification && a.notification.data) || {};
@@ -178,9 +200,7 @@ exports.init = async function (app) {
     });
     if (push === 'granted') {
       listen();
-      channel().then(() =>
-        cap.nativePromise('PushNotifications', 'register').catch((e) => console.log('[native] push register failed', e)),
-      );
+      channel().then(register);
     }
   }
 
