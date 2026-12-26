@@ -43,7 +43,7 @@ open_app() {  # LOG [the app's arguments]
   CONSOLE=$!
 }
 heard() { for i in $(seq "$3"); do grep -q -E "$2" "$1" && return 0; sleep 1; done; return 1; }
-told() { tr -d '\r' < "$1" | grep -E "Loading app|WebView|OfflineGame|\[copy\]|\] connected|rror" | cut -c1-220 | uniq | head -25 | sed "s/^/[iphone] $2: /" || true; }
+told() { tr -d '\r\000' < "$1" | grep -a -E "Loading app|WebView|OfflineGame|\[copy\]|\] connected|rror" | cut -c1-220 | uniq | head -25 | sed "s/^/[iphone] $2: /" || true; }
 # The same, counting only what the app's own copy says once it shows
 copy_heard() { for i in $(seq "$3"); do sed -n '/\[OfflineGame\]/,$p' "$1" | grep -q -E "$2" && return 0; sleep 1; done; return 1; }
 status=0
@@ -65,9 +65,12 @@ xcrun simctl terminate "$UDID" app.charlon.morpion 2>/dev/null || true
 # Shown while the site's page is still on its way (a slow network): that page's interruption is no reason for
 # « No connection » to take the copy's place (it did on GitHub on 26/12/2026). The moment depends on the machine and the
 # network, so several are tried until one interrupts the page.
-EARLY=/tmp/morpion-iphone-early.log
 CAUGHT=
 for moment in 0.2 0.4 0.1 0.6 0.3 0.8 0.5 1.1 0.7 1.5; do
+  # A log for each try: the app just closed still writes the end of its own over a shared one
+  EARLY=/tmp/morpion-iphone-early-$moment.log
+  xcrun simctl terminate "$UDID" app.charlon.morpion 2>/dev/null || true
+  sleep 1
   open_app $EARLY -MorpionOwnCopy $moment
   heard $EARLY "OfflineGame" 40 || true
   sleep 2

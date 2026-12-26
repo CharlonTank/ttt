@@ -43,7 +43,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: iphone-test
-          path: /tmp/morpion-iphone-*.xcresult
+          path: |
+            /tmp/morpion-iphone-*.xcresult
+            /tmp/morpion-iphone-*.log
           retention-days: 7
 
       - name: Screenshots
