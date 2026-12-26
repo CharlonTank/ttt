@@ -42,6 +42,7 @@ await page.route('**/*', (route) => {
   if (!served && url === SITE) return (served = true), route.fulfill({ contentType: 'text/html; charset=utf-8', body: html });
   if (!cut) return route.continue();
   if (!/^(data|blob):/.test(url)) asked.push(url);
+  if (url === SITE && asked.length % 2) return; // one question in two never gets an answer: the next ones must still leave
   return route.abort('internetdisconnected');
 });
 let heard = 0;

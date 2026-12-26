@@ -23,6 +23,11 @@ xcrun simctl boot "$UDID" 2>/dev/null || true
 xcrun simctl bootstatus "$UDID" -b > /dev/null
 
 (cd "$CAP" && node embed.mjs && npx cap sync ios > /dev/null)
+# This build talks: Capacitor's log and the page's console (silent in the builds people get)
+python3 - "$CAP/ios/App/App/capacitor.config.json" <<'PY'
+import json, sys
+c = json.load(open(sys.argv[1])); c["loggingBehavior"] = "production"; json.dump(c, open(sys.argv[1], "w"), indent=2)
+PY
 # Built as the newest build there is (9999): an older number gets the game's "New update" window over the whole
 # screen (src/AppVersions.elm), and the tests can't reach Play (16/12: test2 failed so, once the App Store had build 2)
 xcodebuild -project "$CAP/ios/App/App.xcodeproj" -scheme App -configuration Release -sdk iphonesimulator \
@@ -31,13 +36,22 @@ xcrun simctl terminate "$UDID" app.charlon.morpion 2>/dev/null || true
 xcrun simctl install "$UDID" "$DD/Build/Products/Release-iphonesimulator/App.app"
 echo "[iphone] app installed"
 
-# With internet, the site's own page and never the app's copy: what the app says of its first opening
-rm -f /tmp/morpion-iphone-app.log
-xcrun simctl launch --terminate-running-process --stdout=/tmp/morpion-iphone-app.log --stderr=/tmp/morpion-iphone-app.err "$UDID" app.charlon.morpion > /dev/null
-for i in $(seq 40); do grep -q -E "WebView loaded|OfflineGame|WebView failed" /tmp/morpion-iphone-app.log 2>/dev/null && break; sleep 1; done
-sleep 3
-grep -E "Loading app|WebView|Error|OfflineGame" /tmp/morpion-iphone-app.log | cut -c1-200 | sed 's/^/[iphone] first opening, with internet: /' || true
-COPY_ONLINE=0; grep -q OfflineGame /tmp/morpion-iphone-app.log && COPY_ONLINE=1
+# The app opened with its console in LOG, and left open; `heard LOG PATTERN SECONDS` waits for a line of it
+open_app() {
+  : > "$1"
+  xcrun simctl launch --console-pty --terminate-running-process "$UDID" app.charlon.morpion > "$1" 2>&1 < /dev/null &
+  CONSOLE=$!
+}
+heard() { for i in $(seq "$3"); do grep -q -E "$2" "$1" && return 0; sleep 1; done; return 1; }
+told() { tr -d '\r' < "$1" | grep -E "Loading app|WebView|OfflineGame|\[copy\]|\] connected|rror" | cut -c1-220 | uniq | head -25 | sed "s/^/[iphone] $2: /" || true; }
+status=0
+
+# With internet, the site's own page and never the app's copy
+ONLINE=/tmp/morpion-iphone-online.log
+open_app $ONLINE
+heard $ONLINE "\] connected" 90 || { echo "[iphone] FAIL: opened with internet, the page never connected"; status=1; }
+told $ONLINE "opened with internet"
+if grep -q OfflineGame $ONLINE; then echo "[iphone] FAIL: the app showed its own copy although the site answers"; status=1; fi
 xcrun simctl terminate "$UDID" app.charlon.morpion 2>/dev/null || true
 
 P=/tmp/morpion-iphone-proj
@@ -47,7 +61,7 @@ cp "$HERE/project.yml" "$HERE/SmokeTests.swift" "$P/"
 xcodebuild test -project "$P/MorpionSmoke.xcodeproj" -scheme MorpionSmoke -destination "id=$UDID" \
   -derivedDataPath "$DD-tests" -resultBundlePath /tmp/morpion-iphone-test.xcresult CODE_SIGNING_ALLOWED=NO \
   -skip-testing:MorpionSmoke/SmokeTests/testOfflineGameOpens \
-  -skip-testing:MorpionSmoke/SmokeTests/testOfflineThenNetworkBack 2>&1 |
+  -skip-testing:MorpionSmoke/SmokeTests/testServerIsBack 2>&1 |
   grep -E "Test Case|error:|XCTAssert|failed|passed|\*\* TEST" || true
 
 # Without internet, as in airplane mode: the runner's way out is taken away for the time of the tests (only on GitHub's
@@ -79,20 +93,22 @@ if [ "${CI:-}" = true ]; then
   fresh_app
   offline_test first testOfflineGameOpens
   fresh_app
-  rm -f /tmp/morpion-iphone-back.log
-  # Its own word is enough; should xcodebuild keep it to itself, 50 s after the test began (home takes a few seconds)
-  (L=/tmp/morpion-iphone-back.log
-   until grep -q "NetworkBack.*started" $L 2>/dev/null; do sleep 1; done
-   for i in $(seq 50); do grep -q "ready for the network" $L && break; sleep 1; done
-   sleep 5; network_back) > /dev/null 2>&1 &
-  offline_test back testOfflineThenNetworkBack
+  # Never opened before, without internet; the network comes back while it is open
+  BACK=/tmp/morpion-iphone-reopen.log
+  open_app $BACK
+  heard $BACK "OfflineGame" 40 || { echo "[iphone] FAIL: without internet, the app did not turn to its own copy"; status=1; }
+  sleep 10
   network_back
-  until curl -s -o /dev/null --max-time 5 https://morpion.lamdera.app/; do sleep 2; done
+  until curl -s -o /dev/null --max-time 5 https://morpion.lamdera.app/; do sleep 1; done
   echo "[iphone] network back"
+  t=$SECONDS
+  if heard $BACK "\] connected" 60; then echo "[iphone] the copy found the server again after $((SECONDS - t)) s"
+  else echo "[iphone] FAIL: the network is back, the copy did not connect"; status=1; fi
+  told $BACK "network cut then back"
+  offline_test back testServerIsBack
+  kill -0 $CONSOLE 2>/dev/null || { echo "[iphone] FAIL: the app was closed meanwhile, its return proves nothing"; status=1; }
 fi
 rm -rf /tmp/morpion-iphone-shots && mkdir -p /tmp/morpion-iphone-shots
-status=0
-[ $COPY_ONLINE = 0 ] || { echo "[iphone] FAIL: the app showed its own copy although the site answers"; status=1; }
 for result in $RESULTS; do
   R=/tmp/morpion-iphone-$result.xcresult
   D=/tmp/morpion-iphone-shots/$result; mkdir -p "$D"

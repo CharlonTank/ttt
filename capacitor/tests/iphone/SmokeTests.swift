@@ -106,15 +106,11 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(waitUntil(5) { cells.count > 0 && cells.count < 81 }, "the move was not taken")
     }
 
-    /// An app just installed, opened without internet; the network comes back while it is open (run.sh gives it back
-    /// once it reads the line printed here): the server answers, without the app being closed.
-    func testOfflineThenNetworkBack() throws {
-        app.launch()
-        let offline = app.buttons.matching(NSPredicate(format: "label == 'Jouer hors ligne avec un ami' OR label == 'Play offline with a friend'")).firstMatch
-        XCTAssertTrue(offline.waitForExistence(timeout: 30), "the game did not open without internet")
-        XCTAssertNil(chip(), "a name and a rating without internet: the network was not cut")
-        print("[iphone] ready for the network")
-        XCTAssertTrue(waitUntil(120) { self.chip() != nil }, "the network is back, the server never answered")
+    /// run.sh has opened the app without internet, then given the network back: the app, still open (activate, not
+    /// launch), shows the name and rating the server gives.
+    func testServerIsBack() throws {
+        app.activate()
+        XCTAssertTrue(waitUntil(60) { self.chip() != nil }, "the network is back, the server never answered")
     }
 
     // MARK: - Helpers

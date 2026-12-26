@@ -70,11 +70,14 @@ const versionHere = `(function () {
   function look() {
     if (same || looking) return;
     looking = true;
-    ask.call(window, '/', { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (page) {
+    // A question left without an answer must not hold back the next ones
+    var stop = new AbortController(), late = setTimeout(function () { stop.abort(); }, 8000);
+    ask.call(window, '/', { cache: 'no-store', signal: stop.signal }).then(function (r) { return r.text(); }).then(function (page) {
       var live = (/\\/frontend\\.([A-Za-z0-9]+)\\.js/.exec(page) || [])[1];
+      if (live) console.log('[copy] the site answers with ' + live + ', this copy is ' + window.morpionCopy);
       if (live === window.morpionCopy) same = true;
       else if (live && document.getElementById('gameWithBot')) location.replace('/');
-    }).catch(function () {}).then(function () { looking = false; });
+    }).catch(function (e) { console.log('[copy] no site yet: ' + e); }).then(function () { clearTimeout(late); looking = false; });
   }
   // Until then, a connection that closes at once without leaving the page (Safari throws on a made-up address)
   function closed(url) {
