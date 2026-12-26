@@ -93,9 +93,10 @@ final class SmokeTests: XCTestCase {
         XCTAssertEqual(title.frame.width, width, accuracy: 1, "a double tap zoomed the page")
     }
 
-    /// The site can't be reached (run.sh points its name at this machine once the other tests have opened the app):
-    /// the game still opens, from what the site's service worker kept, and two people play on the phone.
-    /// Skipped unless run.sh says so (-only-testing).
+    /// No network at all (run.sh takes the runner's away): the game still opens and two people play on the phone. Run
+    /// twice: once the other tests have opened the app (the site's service worker kept the game), then for an app just
+    /// installed and never opened (its own copy, www/game.html: Charles, 26/12/2026, « No connection »).
+    /// Skipped unless run.sh says so (-only-testing), as the next one.
     func testOfflineGameOpens() throws {
         app.launch()
         try openSharedPhoneGame()
@@ -103,6 +104,17 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 10), "no board without internet")
         cells.firstMatch.tap()
         XCTAssertTrue(waitUntil(5) { cells.count > 0 && cells.count < 81 }, "the move was not taken")
+    }
+
+    /// An app just installed, opened without internet; the network comes back while it is open (run.sh gives it back
+    /// once it reads the line printed here): the server answers, without the app being closed.
+    func testOfflineThenNetworkBack() throws {
+        app.launch()
+        let offline = app.buttons.matching(NSPredicate(format: "label == 'Jouer hors ligne avec un ami' OR label == 'Play offline with a friend'")).firstMatch
+        XCTAssertTrue(offline.waitForExistence(timeout: 30), "the game did not open without internet")
+        XCTAssertNil(chip(), "a name and a rating without internet: the network was not cut")
+        print("[iphone] ready for the network")
+        XCTAssertTrue(waitUntil(120) { self.chip() != nil }, "the network is back, the server never answered")
     }
 
     // MARK: - Helpers

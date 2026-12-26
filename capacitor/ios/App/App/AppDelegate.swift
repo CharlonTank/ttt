@@ -2,6 +2,7 @@ import UIKit
 import Capacitor
 import AuthenticationServices
 import GameKit
+import WebKit
 
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -67,6 +68,7 @@ class MorpionBridgeViewController: CAPBridgeViewController {
     override open func capacitorDidLoad() {
         bridge?.registerPluginInstance(AppleSignInPlugin())
         bridge?.registerPluginInstance(GameCenterPlugin())
+        bridge?.registerPluginInstance(OfflineGamePlugin())
     }
 
     /// The iPhone test (capacitor/tests/iphone/SmokeTests.swift, test3) launches the app with -MorpionFakeShake: a
@@ -228,5 +230,31 @@ public class GameCenterPlugin: CAPPlugin, CAPBridgedPlugin {
             GKAccessPoint.shared.trigger(state: .achievements) {}
             call.resolve()
         }
+    }
+}
+
+/// The game without internet, even the first time the app is opened (Charles, 26/12/2026). When the site can't be
+/// reached and its service worker has kept nothing, Capacitor goes to offline.html (« No connection »): the copy of
+/// the game inside the app (www/game.html, made by capacitor/embed.mjs) is shown instead, under the site's address.
+/// If the copy is missing or fails to open, offline.html shows as before.
+@objc(OfflineGamePlugin)
+public class OfflineGamePlugin: CAPPlugin, CAPBridgedPlugin {
+    public let identifier = "OfflineGamePlugin"
+    public let jsName = "OfflineGame"
+    public let pluginMethods: [CAPPluginMethod] = []
+    private var shownAt = Date.distantPast
+
+    override public func shouldOverrideLoad(_ navigationAction: WKNavigationAction) -> NSNumber? {
+        guard let bridge = bridge, let asked = navigationAction.request.url, asked == bridge.config.errorPathURL,
+              Date().timeIntervalSince(shownAt) > 3,
+              let file = Bundle.main.url(forResource: "game", withExtension: "html", subdirectory: "public"),
+              let game = try? String(contentsOf: file, encoding: .utf8) else { return nil }
+        shownAt = Date()
+        let site = URLRequest(url: bridge.config.serverURL)
+        DispatchQueue.main.async { [weak self] in
+            CAPLog.print("[OfflineGame] the site can't be reached: the app's own copy")
+            _ = self?.bridge?.webView?.loadSimulatedRequest(site, responseHTML: game)
+        }
+        return true
     }
 }

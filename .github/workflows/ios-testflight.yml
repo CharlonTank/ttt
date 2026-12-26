@@ -73,6 +73,7 @@ jobs:
           npm ci --no-audit --no-fund
           node -e "const f='capacitor.config.json', c=JSON.parse(require('fs').readFileSync(f)); c.appendUserAgent='MorpionApp/'+process.env.CHANNEL; require('fs').writeFileSync(f, JSON.stringify(c, null, 2))"
           grep appendUserAgent capacitor.config.json
+          node embed.mjs   # the game inside the app, for an opening without internet
           npx cap sync ios
 
       - name: Certificate and profile
@@ -149,6 +150,7 @@ jobs:
           codesign -dvv "$APP" 2>&1 | grep -e '^Authority=' -e '^TeamIdentifier=' -e '^Identifier='
           codesign -d --entitlements :- "$APP" 2>/dev/null | grep -A1 aps-environment
           codesign -d --entitlements :- "$APP" 2>/dev/null | grep -q com.apple.developer.game-center
+          grep -o 'morpionCopy = "[A-Za-z0-9]*"' "$APP/public/game.html"
           /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' -c 'Print :CFBundleVersion' "$APP/Info.plist"
 
       - uses: actions/upload-artifact@v4
