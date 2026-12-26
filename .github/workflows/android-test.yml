@@ -12,6 +12,10 @@ on:
         description: "Seconds the app stays in the background before a friend accepts (empty = skip this probe)"
         required: false
         default: ""
+      only:
+        description: "\"challenge\": only the challenge and its notification, without the steps before"
+        required: false
+        default: ""
 
 jobs:
   android:
@@ -61,6 +65,7 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         env:
           MORPION_AWAY_PROBE: ${{ inputs.away_probe }}
+          MORPION_ONLY: ${{ inputs.only }}
         with:
           api-level: 35
           target: google_apis
