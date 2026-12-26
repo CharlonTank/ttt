@@ -3,7 +3,10 @@
 // app opens it: under the site's address, with nothing else reachable. A game against a bot is played, then the
 // network comes back and the server must answer without the page being opened again.
 //
-//   node capacitor/embed.mjs && node scripts/sentinelle/embarque.mjs [--shots DIR]
+//   node capacitor/embed.mjs && node scripts/sentinelle/embarque.mjs [--old] [--shots DIR]
+//
+// --old: as if the site had moved on since the app was built. The game goes on when the network is back, and the
+// site's own page opens once the player is on the home screen again.
 //
 // In Chrome; Safari's engine opens it in the iPhone test (capacitor/tests/iphone/run.sh).
 import { existsSync, readFileSync } from 'node:fs';
@@ -15,7 +18,9 @@ import { chromium } from 'playwright';
 const args = process.argv.slice(2);
 const SHOTS = args.includes('--shots') ? args[args.indexOf('--shots') + 1] : '';
 const SITE = 'https://morpion.lamdera.app/';
-const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../capacitor/www/game.html'), 'utf8');
+const OLD = args.includes('--old');
+const file = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../capacitor/www/game.html'), 'utf8');
+const html = OLD ? file.replace(/(window\.morpionCopy = )"\w+"/, '$1"OLDCOPY"') : file;
 
 // The PC's headless Chrome, as in sentinelle.mjs
 const pcChrome = join(homedir(), '.cache/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell');
@@ -70,15 +75,28 @@ try {
     await page.waitForTimeout(400);
   }
   await shot('3-game');
-  const missing = asked.filter((url) => !/\/(sw\.js|favicon\.ico|_)/.test(new URL(url).pathname));
+  // The site's page is asked for on purpose: is it back, and still this version?
+  const missing = asked.filter((url) => !/^\/($|sw\.js|favicon\.ico|_)/.test(new URL(url).pathname));
   if (missing.length) throw new Error(`asked for files the copy does not carry: ${missing.join(' ')}`);
   const [copy, address] = await page.evaluate(() => ((window.samePage = true), [window.morpionCopy, location.href]));
   cut = false;
-  await until('the network is back, the server never spoke', async () => heard > 0, 40000);
+  if (OLD) await page.waitForTimeout(8000);
+  else await until('the network is back, the server never spoke', async () => heard > 0, 40000);
   await page.waitForTimeout(3000);
+  if (OLD && heard) throw new Error('an old copy talked to the server');
   if (!(await page.evaluate(() => window.samePage)) || !(await until('the game is gone', () => cells.count(), 10000))) throw new Error('the page was opened again: the game against the bot is lost');
   await shot('4-network-back');
-  console.log(`[copy] OK: 5 moves against the bot without internet, then the server is back and the game goes on; copy ${copy} at ${address}; page errors: ${errors.join(' | ') || 'none'}`);
+  if (OLD) {
+    await page.getByRole('button', { name: /^forfeit$/i }).tap();
+    await page.getByRole('button', { name: /^confirm forfeit$/i }).tap();
+    await page.waitForTimeout(800);
+    await shot('5-forfeited');
+    await page.getByRole('button', { name: /^back to menu$/i }).last().tap();
+    await page.getByRole('button', { name: /^back$/i }).tap(); // the choice of the bot's level, then home
+    await until("on the home screen, the site's own page never opened", () => page.evaluate(() => !window.samePage && !window.morpionCopy && !!document.getElementById('gameWithBot')), 20000);
+    await until("the site's own page never heard the server", async () => heard > 0, 20000);
+  }
+  console.log(`[copy${OLD ? ', older than the site' : ''}] OK: 5 moves against the bot without internet, then the server is back and the game goes on; copy ${copy} at ${address}; page errors: ${errors.join(' | ') || 'none'}`);
 } catch (e) {
   console.log(`[copy] FAILED: ${e.message}; page errors: ${errors.join(' | ') || 'none'}; asked: ${[...new Set(asked)].join(' ')}`);
   process.exitCode = 1;

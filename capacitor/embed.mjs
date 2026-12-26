@@ -62,13 +62,38 @@ const soundsHere = `(function () {
   };
 })();`;
 
+// The app may be months older than the site, and an old page must not talk to a newer server. The copy connects only if
+// the site still serves this very script; otherwise it stays offline while a game is on, and leaves for the site as
+// soon as the home screen shows.
+const versionHere = `(function () {
+  var Socket = window.WebSocket, ask = window.fetch, same = false, looking = false;
+  function look() {
+    if (same || looking) return;
+    looking = true;
+    ask.call(window, '/', { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (page) {
+      var live = (/\\/frontend\\.([A-Za-z0-9]+)\\.js/.exec(page) || [])[1];
+      if (live === window.morpionCopy) same = true;
+      else if (live && document.getElementById('gameWithBot')) location.replace('/');
+    }).catch(function () {}).then(function () { looking = false; });
+  }
+  function Gate(url, protocols) {
+    if (!same) { look(); url = 'wss://localhost:9/'; }
+    return protocols === undefined ? new Socket(url) : new Socket(url, protocols);
+  }
+  Gate.prototype = Socket.prototype;
+  ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED'].forEach(function (state) { Gate[state] = Socket[state]; });
+  window.WebSocket = Gate;
+  setInterval(look, 3000);
+  window.addEventListener('online', look);
+})();`;
+
 const inline = (code) => code.replace(/<\/(script)/gi, '<\\/$1').replace(/<!--/g, '<\\!--');
 html = html.replace(/<link rel="preload"[^>]*>\s*/g, '');
 once(html, tag[0], 'the script tag');
 once(html, '<head>', 'the head');
 const copyOf = tag[1].slice('/frontend.'.length, -'.js'.length);
 html = html.replace('<head>', () => `<head>\n<script>window.morpionCopy = ${JSON.stringify(copyOf)};</script>`);
-html = html.replace(tag[0], () => `<script>${inline(soundsHere)}</script>\n<script type="module">${inline(script)}</script>`);
+html = html.replace(tag[0], () => `<script>${inline(versionHere)}</script>\n<script>${inline(soundsHere)}</script>\n<script type="module">${inline(script)}</script>`);
 
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, html);

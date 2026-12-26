@@ -52,6 +52,7 @@ jobs:
           printf '%s' "$GOOGLE_SERVICES_JSON" > capacitor/android/app/google-services.json
           cd capacitor
           npm ci
+          node embed.mjs   # the game inside the app, for an opening without internet
           npx cap sync android
           cd android
           ./gradlew --no-daemon -q assembleDebug

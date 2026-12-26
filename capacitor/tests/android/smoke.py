@@ -2,6 +2,8 @@
 """The Android test: Ultimate Morpion installed on an emulator (or a phone on adb), then played with real taps
 against the production server, read through the accessibility tree (uiautomator), like a player would:
 
+  0. just installed and opened in airplane mode, the game plays (its own copy, www/game.html), and the server answers
+     once airplane mode is off, without the app being closed;
   1. the app opens on the home screen with a guest profile, and keeps it after a restart;
   2. an online game: a move each way, then forfeit before the 4th move, which aborts the game;
   3. a notification: the player challenges a friend and leaves the app, Android kills it in the background, the
@@ -80,6 +82,45 @@ adb("shell", "pm", "clear", PKG)
 # the system's "Allow notifications?" answered yes, as a player would after the game's own explanation
 adb("shell", "pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
 print("[android] app installed")
+
+# 0. Never opened before, in airplane mode: two people on one phone, then the network comes back
+OFFLINE = r"^(Play offline with a friend|Jouer hors ligne avec un ami)$"
+
+
+def airplane(on):
+    adb("shell", "cmd", "connectivity", "airplane-mode", "enable" if on else "disable")
+    end = time.time() + 40
+    while time.time() < end:
+        reached = subprocess.run(["adb", "shell", "ping", "-c", "1", "-W", "2", "1.1.1.1"], capture_output=True).returncode == 0
+        routes = "default" in adb("shell", "ip", "route", "show", "table", "all", check=False)
+        if (on and not reached and not routes) or (not on and (reached or routes)):
+            return
+        time.sleep(1)
+    raise SystemExit(f"[android] FAIL: airplane mode {'on' if on else 'off'} had no effect")
+
+
+airplane(True)
+launch()
+wait(OFFLINE, 60, "home screen in airplane mode")
+if [n for n in nodes() if matches(n, CHIP)]:
+    raise SystemExit("[android] FAIL: a name and a rating in airplane mode: the network was not cut")
+shot("0-airplane-home")
+tap(wait(OFFLINE, 10))
+first = wait(r"^cell \d-\d$", 20, "a board in airplane mode")
+before = len([n for n in nodes() if matches(n, r"^cell \d-\d$")])
+tap(first)
+time.sleep(1.5)
+after = len([n for n in nodes() if matches(n, r"^cell \d-\d$")])
+if not 0 < after < before:
+    raise SystemExit(f"[android] FAIL: the move was not taken in airplane mode ({before} -> {after} playable cells)")
+shot("0-airplane-game")
+adb("shell", "am", "force-stop", PKG)
+launch()
+wait(OFFLINE, 60, "home screen in airplane mode, second opening")
+airplane(False)
+wait(CHIP, 90, "profile chip once airplane mode is off")
+print("[android] ok airplane mode: the first opening plays, the server is back with the network")
+adb("shell", "am", "force-stop", PKG)
 
 # 1. A guest, kept across launches
 launch()
