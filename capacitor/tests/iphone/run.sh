@@ -63,13 +63,20 @@ else echo "[iphone] FAIL: the copy does not connect, although the network never 
 told $OWN "the copy, network on"
 xcrun simctl terminate "$UDID" app.charlon.morpion 2>/dev/null || true
 # Shown while the site's page is still on its way (a slow network): that page's interruption is no reason for
-# « No connection » to take the copy's place (it did on GitHub on 26/12/2026)
+# « No connection » to take the copy's place (it did on GitHub on 26/12/2026). The moment depends on the machine and the
+# network, so several are tried until one interrupts the page.
 EARLY=/tmp/morpion-iphone-early.log
-open_app $EARLY -MorpionOwnCopy 0
-if copy_heard $EARLY "\] connected" 60; then echo "[iphone] the copy, shown before the site's page: connected"
-else echo "[iphone] FAIL: the copy, shown before the site's page, does not connect"; status=1; fi
-grep -q -E "error -999" $EARLY || echo "[iphone] note: nothing was interrupted this time"
-told $EARLY "the copy, before the site"
+CAUGHT=
+for moment in 0.2 0.4 0.1 0.6 0.3 0.8 0.5 1.1 0.7 1.5; do
+  open_app $EARLY -MorpionOwnCopy $moment
+  heard $EARLY "OfflineGame" 40 || true
+  sleep 2
+  if grep -q -E "error -999" $EARLY; then CAUGHT=$moment; break; fi
+done
+if [ -z "$CAUGHT" ]; then echo "[iphone] note: the copy never interrupted the site's page, that case is not tested this time"
+elif copy_heard $EARLY "\] connected" 60; then echo "[iphone] the copy, interrupting the site's page ($CAUGHT s after the opening): stays and connects"
+else echo "[iphone] FAIL: the copy, interrupting the site's page ($CAUGHT s after the opening), does not connect"; status=1; fi
+told $EARLY "the copy, interrupting the site"
 xcrun simctl terminate "$UDID" app.charlon.morpion 2>/dev/null || true
 
 P=/tmp/morpion-iphone-proj
