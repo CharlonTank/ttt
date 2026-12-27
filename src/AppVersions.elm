@@ -24,7 +24,7 @@ import Types exposing (NativeApp)
 latest : { iosAdhoc : Int, iosStore : Int, android : Int }
 latest =
     { iosAdhoc = 7
-    , iosStore = 5
+    , iosStore = 8
     , android = 0
     }
 
