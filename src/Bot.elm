@@ -5,12 +5,21 @@ import List.Extra as List
 import Types exposing (..)
 
 
+{-| Nothing once the game is over: there is no move left to choose.
+-}
 findBestMove : BoardState a -> BotDifficulty -> Maybe Move
 findBestMove game difficulty =
-    let
-        availableMoves =
-            getAllAvailableMoves game
+    case getAllAvailableMoves game of
+        [] ->
+            Nothing
 
+        availableMoves ->
+            chooseMove availableMoves game difficulty
+
+
+chooseMove : List Move -> BoardState a -> BotDifficulty -> Maybe Move
+chooseMove availableMoves game difficulty =
+    let
         isFirstMove =
             List.all
                 (\smallBoard ->

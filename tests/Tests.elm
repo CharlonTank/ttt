@@ -5,6 +5,7 @@ import Achievements
 import Admins
 import AppVersions
 import Backend
+import Bot
 import Crypto.Hash
 import Curve
 import Dict
@@ -116,6 +117,33 @@ ruleTests =
         \_ ->
             GameLogic.isValidMove (GameLogic.makeMove emptyPlay { boardIndex = 0, cellIndex = 0 } X) 0 0
                 |> Expect.equal False
+    , test "the bot has no move once the game is won, nor on a full board" <|
+        \_ ->
+            let
+                won =
+                    { emptyPlay | winner = Just X }
+
+                fullBoard =
+                    { cells = List.map Filled [ X, O, X, X, O, O, O, X, X ], winner = Nothing }
+
+                draw =
+                    { emptyPlay | boards = List.repeat 9 fullBoard }
+            in
+            List.concatMap (\play -> List.map (Bot.findBestMove play) [ Easy, Medium, Hard, Elite ]) [ won, draw ]
+                |> Expect.equal (List.repeat 8 Nothing)
+    , test "the bot still moves when a single cell is left" <|
+        \_ ->
+            let
+                fullBoard =
+                    { cells = List.map Filled [ X, O, X, X, O, O, O, X, X ], winner = Nothing }
+
+                lastCell =
+                    { emptyPlay
+                        | boards = List.repeat 8 fullBoard ++ [ { fullBoard | cells = Empty :: List.drop 1 fullBoard.cells } ]
+                    }
+            in
+            List.map (Bot.findBestMove lastCell) [ Easy, Medium, Hard, Elite ]
+                |> Expect.equal (List.repeat 4 (Just { boardIndex = 8, cellIndex = 0 }))
     ]
 
 

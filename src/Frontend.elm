@@ -404,15 +404,23 @@ update msg ({ localStorage } as model) =
                                             handlePlayerMove offlineGame model (WithBot difficulty) move
                                                 |> (\( updatedFrontendGame, cmd ) ->
                                                         let
+                                                            -- Not after the player's winning move: the bot has nothing left to play
+                                                            botIsPlaying =
+                                                                updatedFrontendGame.gameResult == Nothing
+
                                                             a : FrontendOfflineGame
                                                             a =
-                                                                { updatedFrontendGame | botIsPlaying = True }
+                                                                { updatedFrontendGame | botIsPlaying = botIsPlaying }
                                                         in
                                                         ( { model | frontendGame = Just (OfflineGame a) }
-                                                        , Command.batch
-                                                            [ cmd
-                                                            , Effect.Task.perform (always BotMove) (Effect.Process.sleep (Duration.milliseconds 100))
-                                                            ]
+                                                        , if botIsPlaying then
+                                                            Command.batch
+                                                                [ cmd
+                                                                , Effect.Task.perform (always BotMove) (Effect.Process.sleep (Duration.milliseconds 100))
+                                                                ]
+
+                                                          else
+                                                            cmd
                                                         )
                                                    )
 
